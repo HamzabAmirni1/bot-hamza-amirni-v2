@@ -1905,8 +1905,8 @@ function startBotWorker(phone, isManual = false) {
     stderr: true,
     // Limit each worker to max 85MB heap to prevent OOM on 512MB Koyeb container (3 bots * 85MB = 255MB + 60MB master = ~315MB < 512MB)
     resourceLimits: {
-      maxOldGenerationSizeMb: 85,
-      maxYoungGenerationSizeMb: 16
+      maxOldGenerationSizeMb: 60,
+      maxYoungGenerationSizeMb: 12
     },
     env: {
       ...process.env,
@@ -1918,7 +1918,7 @@ function startBotWorker(phone, isManual = false) {
       BOT_MODE: global[`BOT_MODE_${cleanPhone}`] || global.BOT_MODE || 'private',
       BOT_DISABLED_COMMANDS: String(global[`BOT_DISABLED_COMMANDS_${cleanPhone}`] === true),
       UV_THREADPOOL_SIZE: '2',
-      NODE_OPTIONS: '--expose-gc --max-old-space-size=85'
+      NODE_OPTIONS: '--expose-gc --max-old-space-size=60'
     }
   });
 
