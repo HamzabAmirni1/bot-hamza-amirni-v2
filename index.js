@@ -1979,6 +1979,14 @@ function startBotWorker(phone, isManual = false) {
 
     if (isConnectEvent) {
       botInfo.connected = true;
+      botInfo.pairingCode = null;
+      // Immediately clear pairing code and set status to connected in Supabase
+      fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
+        method: 'PATCH',
+        headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'connected', pairing_code: null, updated_at: new Date().toISOString() })
+      }).catch(() => {});
+
       // Backup session on real connection event with throttle (avoids OOM from repeated Base64 dumps)
       backupSessionForPhone(cleanPhone, false);
       // Also backup after 30s in case creds file updated after handshake
