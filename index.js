@@ -1975,7 +1975,10 @@ function startBotWorker(phone, isManual = false) {
     const isConnectEvent = chunkStr.includes('Tersambung') ||
                            chunkStr.includes('متصل ✅') ||
                            chunkStr.includes('في انتظار الرسائل') ||
-                           chunkStr.includes('Menunggu Pesan Baru');
+                           chunkStr.includes('Menunggu Pesan Baru') ||
+                           chunkStr.includes('Status Aktif') ||
+                           chunkStr.includes('Auto-Online') ||
+                           chunkStr.includes('الحالة: نشط');
 
     if (isConnectEvent) {
       botInfo.connected = true;
@@ -1987,10 +1990,10 @@ function startBotWorker(phone, isManual = false) {
         body: JSON.stringify({ status: 'connected', pairing_code: null, updated_at: new Date().toISOString() })
       }).catch(() => {});
 
-      // Backup session on real connection event with throttle (avoids OOM from repeated Base64 dumps)
-      backupSessionForPhone(cleanPhone, false);
+      // Backup session on real connection event — force=true to always save immediately on connect
+      backupSessionForPhone(cleanPhone, true);
       // Also backup after 30s in case creds file updated after handshake
-      setTimeout(() => backupSessionForPhone(cleanPhone, false), 30000);
+      setTimeout(() => backupSessionForPhone(cleanPhone, true), 30000);
     }
 
     const translated = chunkStr
@@ -2112,6 +2115,11 @@ async function restoreAllSessions() {
         seenPhones.add(cleanP);
 
         const buffer = Buffer.from(r.session_data, 'base64');
+        // Reject clearly empty sessions (≤ 4096 bytes = empty SQLite with no creds — needs re-pairing)
+        if (buffer.length <= 4096) {
+          console.log(`⚠️ Skipping +${cleanP}: session_data too small (${buffer.length} bytes), needs re-pairing.`);
+          continue;
+        }
         if (buffer.length > 1000) {
           const targetDir = getBotSessionDir(cleanP);
           const targetDb = getBotDbPath(cleanP);
@@ -2176,8 +2184,20 @@ async function backupSessionForPhone(phone, force = false) {
     const phoneDbPath = getBotDbPath(clean);
     if (!existsSync(phoneDbPath)) return;
 
+    // Force WAL checkpoint so all data is flushed to the main .db file before reading
+    try {
+      const { default: Database } = await import('better-sqlite3');
+      const tmpDb = new Database(phoneDbPath, { readonly: false, timeout: 5000 });
+      try { tmpDb.pragma('wal_checkpoint(TRUNCATE)'); } catch (_) {}
+      try { tmpDb.close(); } catch (_) {}
+    } catch (_) {}
+
     const content = readFileSync(phoneDbPath);
-    if (content.length < 1000) return;
+    // Reject sessions that are clearly empty (≤ 4096 bytes = empty SQLite shell with no creds)
+    if (content.length <= 4096) {
+      console.log(`⚠️ Session for +${clean} is too small (${content.length} bytes) — skipping backup to avoid overwriting valid session.`);
+      return;
+    }
 
     lastBackupTimes.set(clean, now);
 
