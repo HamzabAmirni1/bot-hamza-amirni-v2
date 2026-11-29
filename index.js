@@ -2411,6 +2411,16 @@ async function checkMasterLock() {
 
 async function pingServerHeartbeat() {
   try {
+    // If an older instance is running, check if a newer deployment has claimed master lock
+    const isMaster = await checkMasterLock();
+    if (!isMaster && workersMap.size > 0) {
+      console.log('🔄 [Multi-Instance] Newer deployment detected. Releasing old workers to prevent WhatsApp conflict...');
+      for (const [, info] of workersMap.entries()) {
+        try { info.worker?.terminate(); } catch (_) {}
+      }
+      workersMap.clear();
+    }
+
     const payload = {
       instance_id: SERVER_INSTANCE_ID,
       host_type: SERVER_HOST_TYPE,
@@ -2563,6 +2573,8 @@ async function init() {
   startServerHeartbeat();
   await initGlobalConfigs();
   await initStats();
+  // Brief delay to allow any older container to gracefully release WhatsApp sockets
+  await new Promise(r => setTimeout(r, 4000));
   await restoreAllSessions(); // Always restore and launch all connected sessions from Supabase first!
   startAntiCrashWatchdog();   // Only start watchdog after sessions are safely written to disk!
   startBackupWatcher();
