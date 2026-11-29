@@ -1975,10 +1975,7 @@ function startBotWorker(phone, isManual = false) {
     const isConnectEvent = chunkStr.includes('Tersambung') ||
                            chunkStr.includes('متصل ✅') ||
                            chunkStr.includes('في انتظار الرسائل') ||
-                           chunkStr.includes('Menunggu Pesan Baru') ||
-                           chunkStr.includes('Status Aktif') ||
-                           chunkStr.includes('Auto-Online') ||
-                           chunkStr.includes('الحالة: نشط');
+                           chunkStr.includes('Menunggu Pesan Baru');
 
     if (isConnectEvent) {
       botInfo.connected = true;
@@ -2183,14 +2180,6 @@ async function backupSessionForPhone(phone, force = false) {
 
     const phoneDbPath = getBotDbPath(clean);
     if (!existsSync(phoneDbPath)) return;
-
-    // Force WAL checkpoint so all data is flushed to the main .db file before reading
-    try {
-      const { default: Database } = await import('better-sqlite3');
-      const tmpDb = new Database(phoneDbPath, { readonly: false, timeout: 5000 });
-      try { tmpDb.pragma('wal_checkpoint(TRUNCATE)'); } catch (_) {}
-      try { tmpDb.close(); } catch (_) {}
-    } catch (_) {}
 
     const content = readFileSync(phoneDbPath);
     // Reject sessions that are clearly empty (≤ 4096 bytes = empty SQLite shell with no creds)
