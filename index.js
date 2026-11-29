@@ -2454,26 +2454,29 @@ function startAntiCrashWatchdog() {
         info.worker.postMessage({ type: 'ping', timestamp: now });
       } catch (_) {}
 
-      // 1. Thread Event-Loop freeze (no reply to ping for > 90s)
+      // If the worker has recent message activity (last 90s), it is actively handling traffic and NOT frozen!
+      const recentActivity = (now - (info.lastActivity || now)) < 90 * 1000;
+      if (recentActivity) {
+        info.lastHealthyWs = now;
+        continue;
+      }
+
+      // 1. Thread Event-Loop freeze (no reply to ping for > 4 minutes AND no activity)
       const pongLag = info.lastPong ? (now - info.lastPong) : (now - (info.spawnTime || now));
-      const isEventLoopDead = (info.lastPong || (now - (info.spawnTime || now) > 60000)) && (pongLag > 90 * 1000);
+      const isEventLoopDead = (info.lastPong || (now - (info.spawnTime || now) > 120000)) && (pongLag > 240 * 1000);
 
       // 2. WhatsApp WebSocket Zombie detection:
       // If the bot was previously connected, but the socket is NOT in OPEN state (readyState !== 1)
-      // for more than 75 seconds, Baileys has hung in a zombie state and failed to reconnect!
-      const isWsZombie = info.connected && info.lastHealthyWs && (now - info.lastHealthyWs > 75 * 1000) && (info.wsReady !== 1);
+      // for more than 2.5 minutes (150s), Baileys has hung in a zombie state and failed to reconnect!
+      const isWsZombie = info.connected && info.lastHealthyWs && (now - info.lastHealthyWs > 150 * 1000) && (info.wsReady !== 1);
 
       if (isEventLoopDead || isWsZombie) {
         const reason = isEventLoopDead 
           ? `Thread event-loop deadlock (pong lag: ${Math.round(pongLag/1000)}s)`
           : `WhatsApp socket zombie / silent drop for ${Math.round((now - info.lastHealthyWs)/1000)}s (wsReady: ${info.wsReady})`;
-        console.log(`⚠️ [Watchdog] Bot +${phone} is frozen (${reason}). Auto-recovering worker...`);
+        console.log(`⚠️ [Watchdog] Bot +${phone} is frozen (${reason}). Terminating worker for clean exit handler restart...`);
         try { info.worker.terminate(); } catch (_) {}
-        workersMap.delete(phone);
-        setTimeout(() => {
-          console.log(`🔄 [Watchdog] Spawning clean worker for +${phone}...`);
-          startBotWorker(phone);
-        }, 3000);
+        // Do NOT call startBotWorker here! w.on('exit') will cleanly handle the single restart without race conditions.
       }
     }
   }, 30 * 1000);
