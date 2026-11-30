@@ -2412,7 +2412,7 @@ async function checkMasterLock() {
       }
     }
 
-    const isStale = (now - lastPing > 30000);
+    const isStale = (now - lastPing > 90000);
 
     if (!currentMaster || currentMaster === SERVER_INSTANCE_ID || isStale) {
       await forceClaimMasterLock();
@@ -2431,11 +2431,19 @@ async function pingServerHeartbeat() {
     // If an older instance is running, check if a newer deployment has claimed master lock
     const isMaster = await checkMasterLock();
     if (!isMaster && workersMap.size > 0) {
-      console.log('🔄 [Multi-Instance] Newer deployment detected. Releasing old workers to prevent WhatsApp conflict...');
-      for (const [, info] of workersMap.entries()) {
-        try { info.worker?.terminate(); } catch (_) {}
+      pingServerHeartbeat._notMasterCount = (pingServerHeartbeat._notMasterCount || 0) + 1;
+      if (pingServerHeartbeat._notMasterCount >= 3) {
+        console.log('🔄 [Multi-Instance] Newer deployment confirmed x3. Releasing old workers...');
+        for (const [, info] of workersMap.entries()) {
+          try { info.worker?.terminate(); } catch (_) {}
+        }
+        workersMap.clear();
+        pingServerHeartbeat._notMasterCount = 0;
+      } else {
+        console.log(`⚠️ [Multi-Instance] Not-master check ${pingServerHeartbeat._notMasterCount}/3 — waiting to confirm...`);
       }
-      workersMap.clear();
+    } else {
+      pingServerHeartbeat._notMasterCount = 0;
     }
 
     const payload = {
@@ -2582,7 +2590,7 @@ function startAntiCrashWatchdog() {
 
 function startServerHeartbeat() {
   pingServerHeartbeat();
-  setInterval(pingServerHeartbeat, 15000);
+  setInterval(pingServerHeartbeat, 25000);
 }
 
 async function init() {
