@@ -312,6 +312,19 @@ http.createServer(async (req, res) => {
         return;
       }
 
+      // ── GET /api/leaderboard — top active bot users ranked by usage ──
+      if (endpoint === 'leaderboard' && req.method === 'GET') {
+        try {
+          const list = getSortedLeaderboard(50);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ leaderboard: list, total_tracked: leaderboardMap.size }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err.message, leaderboard: [] }));
+        }
+        return;
+      }
+
       // ── GET /api/banned-users — fetch all banned & registered users with ban state & bot isolation ──
       if (endpoint.startsWith('banned-users') && req.method === 'GET') {
         try {
@@ -1839,6 +1852,57 @@ const rl = readline.createInterface(process.stdin, process.stdout);
 // ── Multi-Bot Engine: Active Workers Map (phone -> WorkerInfo) ─────────────────
 const workersMap = new Map();
 
+// ── Leaderboard (Top Active Users) Tracking ──
+const leaderboardMap = new Map();
+let leaderboardDirty = false;
+
+async function loadLeaderboardFromSupabase() {
+  try {
+    const res = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=eq.leaderboard_top_users&select=history', {
+      headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
+    });
+    if (res.ok) {
+      const rows = await res.json();
+      if (rows && rows[0] && rows[0].history) {
+        const list = JSON.parse(rows[0].history);
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (item && item.phone) leaderboardMap.set(String(item.phone), item);
+          }
+          console.log(`🏆 Loaded ${leaderboardMap.size} leaderboard entries from Supabase.`);
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+function getSortedLeaderboard(limit = 100) {
+  return Array.from(leaderboardMap.values())
+    .sort((a, b) => (b.count || 0) - (a.count || 0))
+    .slice(0, limit);
+}
+
+async function flushLeaderboardToSupabase() {
+  if (!leaderboardDirty || leaderboardMap.size === 0) return;
+  leaderboardDirty = false;
+  try {
+    const top100 = getSortedLeaderboard(100);
+    await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+      method: 'POST',
+      headers: {
+        'apikey': SB_KEY,
+        'Authorization': 'Bearer ' + SB_KEY,
+        'Content-Type': 'application/json',
+        'Prefer': 'resolution=merge-duplicates'
+      },
+      body: JSON.stringify([{ jid: 'leaderboard_top_users', history: JSON.stringify(top100) }])
+    });
+  } catch (_) {
+    leaderboardDirty = true;
+  }
+}
+setInterval(flushLeaderboardToSupabase, 45000);
+
 function getActiveWorker(phone) {
   if (phone) {
     const clean = phone.toString().replace(/[^0-9]/g, '');
@@ -2037,6 +2101,17 @@ function startBotWorker(phone, isManual = false) {
       if (msg.wsReady === 1 || msg.isConnected) {
         botInfo.lastHealthyWs = Date.now();
         botInfo.connected = true;
+      }
+    } else if (msg?.type === 'track_user_usage' && msg.phone) {
+      const p = String(msg.phone).replace(/[^0-9]/g, '');
+      if (p.length >= 8) {
+        const prev = leaderboardMap.get(p) || { phone: p, name: p, count: 0, bot_phone: '', last_seen: '' };
+        prev.count = (prev.count || 0) + 1;
+        if (msg.name && msg.name !== p) prev.name = msg.name;
+        if (msg.botPhone) prev.bot_phone = msg.botPhone;
+        prev.last_seen = new Date().toISOString();
+        leaderboardMap.set(p, prev);
+        leaderboardDirty = true;
       }
     }
   });
@@ -2603,6 +2678,7 @@ async function init() {
   startServerHeartbeat();
   await initGlobalConfigs();
   await initStats();
+  await loadLeaderboardFromSupabase();
   // Brief delay to allow any older container to gracefully release WhatsApp sockets
   await new Promise(r => setTimeout(r, 4000));
   await restoreAllSessions(); // Always restore and launch all connected sessions from Supabase first!

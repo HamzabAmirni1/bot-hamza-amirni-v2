@@ -1305,6 +1305,12 @@ export async function handler(chatUpdate) {
 					]);
 					if (_cmdTimeoutHandle) clearTimeout(_cmdTimeoutHandle);
 					incrementStats(command).catch(() => {});
+					try {
+						const _uPhone = String(m.sender || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+						if (parentPort && _uPhone) {
+							parentPort.postMessage({ type: 'track_user_usage', phone: _uPhone, name: m.pushName || _uPhone, botPhone: _botPhone || '' });
+						}
+					} catch (_) {}
 					if (!isPrems && !isUserUnlimited) m.limit = m.limit || plugin.limit || false;
 				} catch (e) {
 					if (_cmdTimeoutHandle) clearTimeout(_cmdTimeoutHandle);
@@ -1526,6 +1532,12 @@ export async function handler(chatUpdate) {
 				history.push({ role: 'user', content: m.text });
 				history.push({ role: 'assistant', content: cleanReply });
 				saveAiMemoryToSupabase(m.sender, history).catch(() => {});
+				try {
+					const _uPhoneAi = String(m.sender || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+					if (parentPort && _uPhoneAi) {
+						parentPort.postMessage({ type: 'track_user_usage', phone: _uPhoneAi, name: m.pushName || _uPhoneAi, botPhone: _botPhone || '' });
+					}
+				} catch (_) {}
 
 				await this.reply(m.chat, cleanReply, m).catch(() => {});
 				if (isFromVoiceAudio) {

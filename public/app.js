@@ -195,6 +195,7 @@ function closeM(id) {
 
 // ── Dashboard Statistics Loader ───────────────────────────────────────────────
 async function loadStats() {
+  loadLeaderboard();
   try {
     const res = await fetch('/api/stats');
     if (!res.ok) return;
@@ -2773,3 +2774,62 @@ if (document.readyState === 'loading') {
 }
 
 
+
+
+// ── Top Active Users Leaderboard ──────────────────────────────────────────────
+async function loadLeaderboard() {
+  const wrap = document.getElementById('top-users-leaderboard');
+  if (!wrap) return;
+  try {
+    const res = await fetch('/api/leaderboard');
+    if (!res.ok) throw new Error(res.statusText);
+    const data = await res.json();
+    const list = Array.isArray(data.leaderboard) ? data.leaderboard : [];
+    if (!list.length) {
+      wrap.innerHTML = empty('fas fa-crown', 'لا توجد بيانات ترتيب بعد — سيظهر الترتيب تلقائياً مع تفاعل المستخدمين');
+      return;
+    }
+    const maxCount = Math.max(1, list[0]?.count || 1);
+    const medals = ['🥇', '🥈', '🥉'];
+    wrap.innerHTML = `<div class="ov-x-auto">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>الرتبة</th>
+            <th>الاسم</th>
+            <th>الرقم</th>
+            <th>البوت</th>
+            <th>عدد التفاعلات</th>
+            <th>آخر نشاط</th>
+          </tr>
+        </thead>
+        <tbody>
+        ${list.slice(0, 20).map((u, i) => {
+          const rankBadge = i < 3
+            ? `<span style="font-size:18px">${medals[i]}</span> <strong style="color:#eab308">#${i + 1}</strong>`
+            : `<span style="color:var(--text3);font-weight:700">#${i + 1}</span>`;
+          const pct = Math.max(4, Math.round(((u.count || 0) / maxCount) * 100));
+          const safeName = String(u.name || u.phone || '—').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const last = u.last_seen ? new Date(u.last_seen).toLocaleString('ar', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '—';
+          return `<tr>
+            <td>${rankBadge}</td>
+            <td style="font-weight:700">${safeName}</td>
+            <td class="ltr" style="font-family:monospace;font-size:12px">+${u.phone}</td>
+            <td><span class="badge b-b" style="font-size:11px">${u.bot_phone ? '+' + u.bot_phone : '—'}</span></td>
+            <td style="min-width:140px">
+              <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:800;margin-bottom:4px">
+                <span style="color:var(--green)">${u.count || 0}</span>
+                <span style="color:var(--text3);font-size:10px">${pct}%</span>
+              </div>
+              <div class="ptrack"><div class="pfill" style="width:${pct}%"></div></div>
+            </td>
+            <td style="font-size:11px;color:var(--text2)">${last}</td>
+          </tr>`;
+        }).join('')}
+        </tbody>
+      </table>
+    </div>`;
+  } catch (e) {
+    wrap.innerHTML = empty('fas fa-exclamation-circle', 'تعذر تحميل الترتيب: ' + e.message);
+  }
+}
