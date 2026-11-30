@@ -1000,7 +1000,7 @@ export async function handler(chatUpdate) {
 			if (blockedReason) {
 				// Only send notice in private DM if user actually typed a command
 				const isCommandAttempt = m.isCommand || (m.text && /^[.!#/\\]/.test(m.text.trim()));
-				if (!m.isGroup && isCommandAttempt) {
+				if (!m.isGroup && m.text) {
 					const now = Date.now();
 					global.__modeNotifyCache = global.__modeNotifyCache || new Map();
 					const lastNotified = global.__modeNotifyCache.get(m.chat) || 0;
@@ -1009,19 +1009,19 @@ export async function handler(chatUpdate) {
 						global.__modeNotifyCache.set(m.chat, now);
 
 						const ownerNum = '212624855939';
-						const igLink = 'https://www.instagram.com/hamza_amirni_01';
-						const fbLink = 'https://www.facebook.com/profile.php?id=61578860781418';
+						const igLink = 'https://instagram.com/hamza_amirni_01';
+						const channelLink = 'https://whatsapp.com/channel/0029ValXRoHCnA7yKopcrn1p';
 						const uLang = _user?.language || 'darija';
 						const t = (en, ar, da) => uLang === 'english' ? en : uLang === 'arabic' ? ar : da;
 
 						let modeNotice = '';
 						if (blockedReason === 'admin') {
 							modeNotice = t(
-								`🛡️ *Bot is in ADMIN MODE!*\n━━━━━━━━━━━━━━━━━━━━━\nSorry, the bot is currently restricted to *Bot Admins* only.\n\n🆔 *Your ID:* \`${_senderNum}\`\n\n👑 *Contact Owner / Developer (Hamza Amirni):*\n💬 *WhatsApp:* https://wa.me/${ownerNum}\n📸 *Instagram:* ${igLink}\n👤 *Facebook:* ${fbLink}\n\n✉️ *Or send a direct message using:* \n← .msgtodev your message here\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza*`,
+								`🛡️ *Bot is in ADMIN MODE*\n━━━━━━━━━━━━━━━━━━━━━\nSorry, the bot is currently in *Admin Mode* and only works for the owner.\n\n📢 *Join our WhatsApp Channel to stay updated:*\n🔗 ${channelLink}\n\n📸 *Follow on Instagram:*\n👉 ${igLink}\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza • Hamza Amirni*`,
 
-								`🛡️ *البوت في وضع المشرفين (Admin Mode)*\n━━━━━━━━━━━━━━━━━━━━━\nعذراً! البوت حالياً مخصص للمشرفين فقط (Admin Mode).\n\n🆔 *معرفك (ID):* \`${_senderNum}\`\n\n👑 *إذا أردت التواصل مع المطور/المالك (Hamza Amirni):*\n💬 *واتساب:* https://wa.me/${ownerNum}\n📸 *إنستغرام:* ${igLink}\n👤 *فيسبوك:* ${fbLink}\n\n✉️ *أو يمكنك إرسال رسالة فورية عبر الأمر:*\n← .msgtodev رسالتك هنا\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza*`,
+								`🛡️ *البوت في وضع المشرفين (Admin Mode)*\n━━━━━━━━━━━━━━━━━━━━━\nعذراً! البوت حالياً في وضع المشرفين فقط.\n\n📢 *انضم لقناتنا على واتساب لتعرف آخر الأخبار:*\n🔗 ${channelLink}\n\n📸 *تابعنا على إنستغرام:*\n👉 ${igLink}\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza • Hamza Amirni*`,
 
-								`🛡️ *البوت فـ وضع الأدمينات (Admin Mode)*\n━━━━━━━━━━━━━━━━━━━━━\nسمح لينا! البوت دابا خدام غير للأدمينات (Admin Mode) فقط.\n\n🆔 *الآيدي ديالك (ID):* \`${_senderNum}\`\n\n👑 *إلا بغيتي تتواصل مع المطور/الأونر (Hamza Amirni):*\n💬 *WhatsApp:* https://wa.me/${ownerNum}\n📸 *Instagram:* ${igLink}\n👤 *Facebook:* ${fbLink}\n\n✉️ *ولا تقدر تصيفط ليه ميساج بأمر:*\n← .msgtodev كتبت الرسالة ديالك هنا\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza*`
+								`🛡️ *البوت فـ وضع الأدمينات (Admin Mode)*\n━━━━━━━━━━━━━━━━━━━━━\nسمح لينا! البوت دابا خدام غير للأدمينات ديالو.\n\n📢 *دخل الشانيل ديالنا فـ واتساب باش تعرف شنو الوضع:*\n🔗 ${channelLink}\n\n📸 *فولوو علينا فـ انستغرام:*\n👉 ${igLink}\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza • Hamza Amirni*`
 							);
 						} else {
 							modeNotice = t(
@@ -1037,25 +1037,17 @@ export async function handler(chatUpdate) {
 							{
 								name: 'cta_url',
 								buttonParamsJson: JSON.stringify({
-									display_text: t('💬 WhatsApp Owner', '💬 واتساب المطور', '💬 واتساب المطور'),
-									url: `https://wa.me/${ownerNum}`,
-									merchant_url: `https://wa.me/${ownerNum}`
+									display_text: t('📢 WhatsApp Channel', '📢 قناة واتساب', '📢 شانيل واتساب'),
+									url: channelLink,
+									merchant_url: channelLink
 								})
 							},
 							{
 								name: 'cta_url',
 								buttonParamsJson: JSON.stringify({
-									display_text: t('📸 Instagram', '📸 أنستغرام المطور', '📸 أنستغرام المطور'),
+									display_text: t('📸 Instagram', '📸 انستغرام', '📸 انستغرام'),
 									url: igLink,
 									merchant_url: igLink
-								})
-							},
-							{
-								name: 'cta_url',
-								buttonParamsJson: JSON.stringify({
-									display_text: t('👤 Facebook', '👤 فيسبوك المطور', '👤 فيسبوك المطور'),
-									url: fbLink,
-									merchant_url: fbLink
 								})
 							}
 						];
