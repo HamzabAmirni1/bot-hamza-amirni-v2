@@ -1918,7 +1918,7 @@ function startBotWorker(phone, isManual = false) {
       BOT_MODE: global[`BOT_MODE_${cleanPhone}`] || global.BOT_MODE || 'private',
       BOT_DISABLED_COMMANDS: String(global[`BOT_DISABLED_COMMANDS_${cleanPhone}`] === true),
       UV_THREADPOOL_SIZE: '2',
-      NODE_OPTIONS: '--expose-gc --max-old-space-size=60'
+      NODE_OPTIONS: '--expose-gc --optimize-for-size --max-old-space-size=60'
     }
   });
 
@@ -2126,6 +2126,11 @@ async function restoreAllSessions() {
 
           // Spawn worker thread for this connected bot if not already running!
           if (!workersMap.has(cleanP)) {
+            if (count > 0) {
+              console.log('⏳ [Memory Guard] Waiting 12s before spawning next bot worker to avoid OOM spike...');
+              if (typeof global.gc === 'function') global.gc();
+              await new Promise(r => setTimeout(r, 12000));
+            }
             startBotWorker(cleanP);
             count++;
           }

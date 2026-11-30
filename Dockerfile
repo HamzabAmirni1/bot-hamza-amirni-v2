@@ -21,4 +21,4 @@ COPY . .
 EXPOSE 8000
 
 # Start the bot with optimized memory limit to avoid container OOM kills (512MB Koyeb ceiling)
-CMD ["node", "--expose-gc", "--max-old-space-size=96", "index.js"]
+CMD ["node", "--expose-gc", "--optimize-for-size", "--max-old-space-size=96", "index.js"]
