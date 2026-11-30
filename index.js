@@ -1982,7 +1982,7 @@ function startBotWorker(phone, isManual = false) {
       BOT_MODE: global[`BOT_MODE_${cleanPhone}`] || global.BOT_MODE || 'private',
       BOT_DISABLED_COMMANDS: String(global[`BOT_DISABLED_COMMANDS_${cleanPhone}`] === true),
       UV_THREADPOOL_SIZE: '2',
-      NODE_OPTIONS: '--expose-gc --optimize-for-size --max-old-space-size=60'
+      NODE_OPTIONS: '--expose-gc --max-old-space-size=60'
     }
   });
 
