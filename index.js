@@ -13,6 +13,10 @@ const IGNORED_ERRORS = [
     'Could not decode', 'Conflict', 'conflict', 'Bad MAC'
 ];
 
+process.on('exit', (c) => {
+    console.log(`💀 [Master Process] Exiting with code: ${c}`);
+});
+
 process.on('unhandledRejection', (reason) => {
     const msg = reason?.message || reason?.toString() || '';
     const isIgnored = IGNORED_ERRORS.some(e => msg.includes(e));
@@ -2457,19 +2461,21 @@ function startBotWorker(phone, isManual = false) {
                            chunkStr.includes('Menunggu Pesan Baru');
 
     if (isConnectEvent) {
+      const wasAlreadyConnected = !!botInfo.connected;
       botInfo.connected = true;
       botInfo.pairingCode = null;
-      // Immediately clear pairing code and set status to connected in Supabase
-      fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
-        method: 'PATCH',
-        headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'connected', pairing_code: null, updated_at: new Date().toISOString() })
-      }).catch(() => {});
+      if (!wasAlreadyConnected) {
+        // Immediately clear pairing code and set status to connected in Supabase (once per connection)
+        fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
+          method: 'PATCH',
+          headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'connected', pairing_code: null, updated_at: new Date().toISOString() })
+        }).catch(() => {});
 
-      // Backup session on real connection event — force=true to always save immediately on connect
-      backupSessionForPhone(cleanPhone, true);
-      // Also backup after 30s in case creds file updated after handshake
-      setTimeout(() => backupSessionForPhone(cleanPhone, true), 30000);
+        // Backup session once on real connection + once after 30s
+        backupSessionForPhone(cleanPhone, false);
+        setTimeout(() => backupSessionForPhone(cleanPhone, true), 30000);
+      }
     }
 
     const translated = chunkStr
@@ -2591,7 +2597,7 @@ async function restoreAllSessions() {
     for (let attempt = 1; attempt <= 4; attempt++) {
       try {
         const res = await fetch(
-          `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?select=session_data,phone_number,status&order=updated_at.desc&limit=50`,
+          `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?select=phone_number,status&order=updated_at.desc&limit=50`,
           {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
             signal: AbortSignal.timeout(12000)
@@ -2617,9 +2623,8 @@ async function restoreAllSessions() {
     let count = 0;
     const seenPhones = new Set();
     for (const r of rows) {
-      if (r.phone_number && r.session_data) {
+      if (r.phone_number) {
         let cleanP = r.phone_number.toString().replace(/[^0-9]/g, '');
-        // Fix Moroccan numbers formatted as 21206... -> 2126...
         if (cleanP.startsWith('2120') && cleanP.length === 13) {
           cleanP = '212' + cleanP.slice(4);
         }
@@ -2630,8 +2635,23 @@ async function restoreAllSessions() {
         }
         seenPhones.add(cleanP);
 
-        const buffer = Buffer.from(r.session_data, 'base64');
-        // Reject clearly empty sessions (≤ 4096 bytes = empty SQLite with no creds — needs re-pairing)
+        let sessionDataB64 = null;
+        try {
+          const sRes = await fetch(
+            `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${encodeURIComponent(r.phone_number)}&select=session_data&limit=1`,
+            { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }, signal: AbortSignal.timeout(12000) }
+          );
+          if (sRes.ok) {
+            const sRows = await sRes.json();
+            sessionDataB64 = sRows?.[0]?.session_data || null;
+          }
+        } catch (sErr) {
+          console.warn(`⚠️ Failed to fetch session_data for +${cleanP}: ${sErr.message}`);
+        }
+        if (!sessionDataB64) continue;
+
+        const buffer = Buffer.from(sessionDataB64, 'base64');
+        sessionDataB64 = null;
         if (buffer.length <= 4096) {
           console.log(`⚠️ Skipping +${cleanP}: session_data too small (${buffer.length} bytes), needs re-pairing.`);
           continue;
@@ -2642,8 +2662,8 @@ async function restoreAllSessions() {
           mkdirSync(targetDir, { recursive: true });
           writeFileSync(targetDb, buffer);
           console.log(`✅ Restored session files for +${cleanP}`);
+          if (typeof global.gc === 'function') global.gc();
 
-          // Spawn worker thread for this connected bot if not already running!
           if (!workersMap.has(cleanP)) {
             if (count > 0) {
               console.log('⏳ [Memory Guard] Waiting 12s before spawning next bot worker to avoid OOM spike...');
