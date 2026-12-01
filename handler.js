@@ -15,15 +15,32 @@ if (parentPort && !global.__parentPortListenerAdded) {
 		try {
 			if (typeof msg === 'object' && msg) {
 				if (msg.type === 'send_msg') {
-					let { jid, text } = msg;
+					let { jid, text, media_base64, media_type, media_filename, ptt } = msg;
 					if (jid && jid.includes(':') && jid.includes('@')) {
 						jid = jid.split(':')[0] + '@' + jid.split('@')[1];
 					}
 					const sock = global.conn;
-					if (sock && jid && text) {
+					if (sock && jid) {
 						try {
-							await sock.sendMessage(jid, { text: text });
-							console.log(`✅ [Dashboard -> WhatsApp] Message successfully delivered to ${jid}`);
+							if (media_base64) {
+								const buf = Buffer.from(media_base64, 'base64');
+								const mType = (media_type || 'image').toLowerCase();
+								let payload = {};
+								if (mType.includes('image')) {
+									payload = { image: buf, caption: text || '' };
+								} else if (mType.includes('video')) {
+									payload = { video: buf, caption: text || '' };
+								} else if (mType.includes('audio') || ptt) {
+									payload = { audio: buf, ptt: !!ptt, mimetype: 'audio/mp4' };
+								} else {
+									payload = { document: buf, mimetype: media_type || 'application/octet-stream', fileName: media_filename || 'document.pdf', caption: text || '' };
+								}
+								await sock.sendMessage(jid, payload);
+								console.log(`✅ [Dashboard -> WhatsApp] Media (${mType}) delivered to ${jid}`);
+							} else if (text) {
+								await sock.sendMessage(jid, { text: text });
+								console.log(`✅ [Dashboard -> WhatsApp] Message delivered to ${jid}`);
+							}
 						} catch (sendErr) {
 							console.error(`❌ [Dashboard -> WhatsApp] Failed to send to ${jid}:`, sendErr.message);
 						}

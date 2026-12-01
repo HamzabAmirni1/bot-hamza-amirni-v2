@@ -172,6 +172,7 @@ function goPage(id, el) {
   if (id === 'bannedusers') loadBannedUsers();
   if (id === 'botdetails')  loadBotDetailsPage();
 
+  if (id === 'inbox')       loadInbox();
   if (id === 'access-req')  loadAccessRequests();
   if (id === 'dashboard' || id === 'mainbot') loadStats();
 }
@@ -863,7 +864,7 @@ async function loadPerBotAiList() {
               <span id="ai-status-badge-${phone}" class="badge ${isAiOn ? 'b-g' : 'b-r'}" style="font-size:11px;font-weight:700;">
                 ${isAiOn ? '🧠 AI مفعّل' : '🛑 AI موقف'}
               </span>
-              <label class="toggle-switch">
+              <label class="toggle">
                 <input type="checkbox" id="perbot-toggle-${phone}" ${isAiOn ? 'checked' : ''} onchange="onToggleBotSpecificAi('${phone}', this)">
                 <span class="toggle-slider"></span>
               </label>
@@ -939,7 +940,7 @@ async function loadPerBotBlockList() {
               <span id="block-status-badge-${phone}" class="badge ${isBlockOn ? 'b-r' : 'b-g'}" style="font-size:11px;font-weight:700;">
                 ${isBlockOn ? '🚫 بلوك مفعّل' : '🟢 بلوك موقف'}
               </span>
-              <label class="toggle-switch">
+              <label class="toggle">
                 <input type="checkbox" id="perbot-block-toggle-${phone}" ${isBlockOn ? 'checked' : ''} onchange="onToggleBotSpecificBlock('${phone}', this)">
                 <span class="toggle-slider"></span>
               </label>
@@ -1004,14 +1005,14 @@ async function loadAuth() {
           <td><code class="badge b-g">${s.pairing_code||'—'}</code></td>
           <td><span class="badge ${badgeClass}">${statusText}</span></td>
           <td>
-            <label class="toggle-switch sm" title="تفعيل/إيقاف AI Chatbot لهذا البوت فقط">
+            <label class="toggle" title="تفعيل/إيقاف AI Chatbot لهذا البوت فقط">
               <input type="checkbox" id="toggle-botai-${phone}" ${isAiOn ? 'checked' : ''} onchange="onToggleBotSpecificAi('${phone}', this)">
               <span class="toggle-slider"></span>
             </label>
           </td>
           <td>
             <div style="display:flex;flex-direction:column;gap:4px;min-width:130px;">
-              <label class="toggle-switch sm" title="${isDisabled ? 'البوت معطل الأوامر (Standby) — انقر لتفعيله' : 'الأوامر شغالة — انقر لوضعه في Standby'}">
+              <label class="toggle" title="${isDisabled ? 'البوت معطل الأوامر (Standby) — انقر لتفعيله' : 'الأوامر شغالة — انقر لوضعه في Standby'}">
                 <input type="checkbox" id="toggle-standby-${phone}" ${isDisabled ? 'checked' : ''} onchange="onToggleBotStandby('${phone}', this)">
                 <span class="toggle-slider"></span>
               </label>
@@ -1507,38 +1508,56 @@ async function loadErrors() {
 
 // ── Commands Registry Display ──────────────────────────────────────────────────
 const CMDS = [
-  { icon:'📥', name:'ytmp3',   desc:'تنزيل أوديو يوتيوب', tag:'downloader' },
-  { icon:'📹', name:'ytmp4',   desc:'تنزيل فيديو يوتيوب', tag:'downloader' },
-  { icon:'🎵', name:'yts',     desc:'بحث يوتيوب',         tag:'downloader' },
-  { icon:'📲', name:'tiktok',  desc:'تنزيل تيك توك',      tag:'downloader' },
-  { icon:'🖼️', name:'pinterest',desc:'تنزيل بينتريست',    tag:'downloader' },
-  { icon:'🎤', name:'vocalremover',desc:'عزل صوت المغني AI',tag:'editor'    },
-  { icon:'📖', name:'quran',   desc:'تلاوة وآيات قرآنية',  tag:'islamic'    },
-  { icon:'🎧', name:'quranmp3',desc:'سورة كاملة MP3',    tag:'islamic'    },
-  { icon:'🕌', name:'salat',   desc:'مواقيت الصلاة',     tag:'islamic'    },
-  { icon:'⛅', name:'taqs',    desc:'حالة الطقس والجو',   tag:'tools'      },
-  { icon:'🎮', name:'rps',     desc:'حجرة ورقة مقص',     tag:'game'       },
-  { icon:'🎯', name:'truefalse',desc:'لعبة صح أم خطأ',   tag:'game'       },
-  { icon:'😂', name:'joke',    desc:'نكت مضحكة وهربانة', tag:'fun'        },
-  { icon:'💡', name:'fact',    desc:'حقائق ومعلومات',    tag:'fun'        },
-  { icon:'💖', name:'flirt',   desc:'كلام غزل هربان',    tag:'fun'        },
-  { icon:'🖼️', name:'meme',    desc:'ميمز كوميدية',       tag:'fun'        },
+  { icon:'🤖', name:'ai',          desc:'سؤال الذكاء الاصطناعي',  tag:'ai' },
+  { icon:'🧠', name:'gpt',         desc:'محادثة ChatGPT ذكية',    tag:'ai' },
+  { icon:'📥', name:'ytmp3',       desc:'تنزيل أوديو يوتيوب',     tag:'download' },
+  { icon:'📹', name:'ytmp4',       desc:'تنزيل فيديو يوتيوب',     tag:'download' },
+  { icon:'🎵', name:'yts',         desc:'بحث يوتيوب',             tag:'download' },
+  { icon:'📲', name:'tiktok',      desc:'تنزيل فيديو تيك توك',    tag:'download' },
+  { icon:'📸', name:'ig',          desc:'تنزيل من إنستغرام',      tag:'download' },
+  { icon:'🖼️', name:'pinterest',   desc:'تنزيل صور بينتريست',     tag:'download' },
+  { icon:'🎨', name:'sticker',     desc:'تحويل صورة لملصق',       tag:'media' },
+  { icon:'🎤', name:'vocalremover',desc:'عزل صوت المغني AI',      tag:'media' },
+  { icon:'📖', name:'quran',       desc:'تلاوة وآيات قرآنية',     tag:'general' },
+  { icon:'🎧', name:'quranmp3',    desc:'سورة كاملة MP3',         tag:'general' },
+  { icon:'🕌', name:'salat',       desc:'مواقيت الصلاة',          tag:'utility' },
+  { icon:'⛅', name:'taqs',        desc:'حالة الطقس والجو',       tag:'utility' },
+  { icon:'📩', name:'msgtodev',    desc:'مراسلة المطور مباشرة',   tag:'general' },
+  { icon:'👥', name:'hidetag',     desc:'منشن مخفي للمجموعة',     tag:'group' },
+  { icon:'👢', name:'kick',        desc:'طرد عضو من المجموعة',    tag:'group' },
+  { icon:'👑', name:'promote',     desc:'ترقية مشرف بالمجموعة',   tag:'group' },
+  { icon:'🚫', name:'banuser',     desc:'حظر مستخدم من البوت',    tag:'admin' },
+  { icon:'🔄', name:'restart',     desc:'إعادة تشغيل البوت',      tag:'admin' },
+  { icon:'🎮', name:'rps',         desc:'حجرة ورقة مقص',          tag:'fun' },
+  { icon:'😂', name:'joke',        desc:'نكت مضحكة',              tag:'fun' },
+  { icon:'💡', name:'fact',        desc:'حقائق ومعلومات',         tag:'fun' },
+  { icon:'🖼️', name:'meme',        desc:'ميمز كوميدية',           tag:'fun' }
 ];
+
+let currentCmdFilter = 'all';
 
 function copyCmd(cmd) {
   navigator.clipboard.writeText('.' + cmd).catch(() => {});
   toast('✅ تم نسخ الأمر: .' + cmd, 'ok');
 }
 
+function filterCmds(cat, btn) {
+  currentCmdFilter = cat || 'all';
+  document.querySelectorAll('#cmd-filter-bar .cmd-filter-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderCmds();
+}
+
 function renderCmds() {
   const grid = document.getElementById('cmds-grid');
   if (!grid) return;
-  grid.innerHTML = CMDS.map(c => `
-    <div class="card" style="cursor:pointer" onclick="copyCmd('${c.name}')">
-      <div style="font-size:28px;margin-bottom:8px">${c.icon}</div>
-      <div class="mono" style="font-size:14px;font-weight:700;margin-bottom:4px">.${c.name}</div>
-      <div style="font-size:11px;color:var(--text2);margin-bottom:8px">${c.desc}</div>
-      <span class="badge b-g">${c.tag}</span>
+  const list = currentCmdFilter === 'all' ? CMDS : CMDS.filter(c => c.tag === currentCmdFilter);
+  grid.innerHTML = list.map(c => `
+    <div class="cmd-card" style="cursor:pointer" onclick="copyCmd('${c.name}')">
+      <span class="badge b-g cmd-cat">${c.tag}</span>
+      <div style="font-size:26px;margin-bottom:6px">${c.icon}</div>
+      <div class="cmd-name">.${c.name}</div>
+      <div class="cmd-desc">${c.desc}</div>
     </div>`).join('');
 }
 
@@ -1548,7 +1567,7 @@ function switchSettingsTab(tab) {
     const panel = document.getElementById('spanel-' + t);
     const btn = document.getElementById('stab-' + t);
     if (panel) panel.style.display = t === tab ? 'block' : 'none';
-    if (btn) btn.classList.toggle('active', t === tab);
+    if (btn) btn.className = t === tab ? 'btn btn-g sm' : 'btn btn-ghost sm';
   });
   if (tab === 'db') loadCfgForm();
   if (tab === 'bot') loadBotSettings();
@@ -2250,14 +2269,18 @@ function animN(id, target) {
 }
 
 function spin() { return '<div class="sw"><div class="sp"></div></div>'; }
-function empty(icon, msg) { return `<div class="empty"><i class="${icon}"></i><p>${msg}</p></div>`; }
+function openM(id) { document.getElementById(id)?.classList.add('show'); }
+function empty(icon, msg) { return `<div class="empty-state"><i class="${icon}"></i><p>${msg}</p></div>`; }
 
 // ── Startup Initialization ────────────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', async () => {
+  initTheme();
   initSB();
   const activePage = localStorage.getItem('active_page') || 'dashboard';
   goPage(activePage);
   await loadStats();
+  loadInbox(true);
+  initInboxStream();
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -2831,5 +2854,734 @@ async function loadLeaderboard() {
     </div>`;
   } catch (e) {
     wrap.innerHTML = empty('fas fa-exclamation-circle', 'تعذر تحميل الترتيب: ' + e.message);
+  }
+}
+
+
+// ==============================================================================
+// THEME & MOBILE NAVIGATION
+// ==============================================================================
+function initTheme() {
+  const saved = localStorage.getItem('dashboard_theme') || 'dark';
+  if (saved === 'light') {
+    document.body.classList.add('light');
+    const icon = document.querySelector('#theme-toggle-btn i');
+    if (icon) icon.className = 'fas fa-sun';
+  }
+}
+
+function toggleTheme() {
+  const isLight = document.body.classList.toggle('light');
+  localStorage.setItem('dashboard_theme', isLight ? 'light' : 'dark');
+  const icon = document.querySelector('#theme-toggle-btn i');
+  if (icon) icon.className = isLight ? 'fas fa-sun' : 'fas fa-moon';
+}
+
+function setBnActive(el) {
+  document.querySelectorAll('.mobile-nav-item').forEach(i => i.classList.remove('active'));
+  if (el) el.classList.add('active');
+}
+
+// ==============================================================================
+// 💬 PRIVATE DEVELOPER MESSAGING SYSTEM (INBOX)
+// ==============================================================================
+let allInboxConvs = [];
+let currentInboxFilter = 'all';
+let currentInboxQuery = '';
+let currentConvPhone = null;
+let currentConvMeta = null;
+let currentThreadMessages = [];
+let pendingMediaFile = null; // { base64, type, mime, filename, previewUrl, ptt }
+let mediaRecorder = null;
+let audioChunks = [];
+let voiceTimerInterval = null;
+let voiceSeconds = 0;
+let inboxEventSource = null;
+
+function playInboxNotificationSound() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.25);
+  } catch (_) {}
+}
+
+function initInboxStream() {
+  if (inboxEventSource) {
+    try { inboxEventSource.close(); } catch (_) {}
+  }
+  try {
+    inboxEventSource = new EventSource('/api/inbox/stream');
+    inboxEventSource.onmessage = async (e) => {
+      try {
+        const evt = JSON.parse(e.data || '{}');
+        if (evt.type === 'new_message') {
+          playInboxNotificationSound();
+          toast(`📩 رسالة جديدة من ${evt.name || '+' + evt.phone}`, 'inf');
+          await loadInbox(true);
+          if (currentConvPhone && String(evt.phone).replace(/[^0-9]/g, '') === currentConvPhone) {
+            await fetchConversationMessages(currentConvPhone);
+          }
+        } else if (evt.type === 'dev_reply') {
+          await loadInbox(true);
+          if (currentConvPhone && String(evt.phone).replace(/[^0-9]/g, '') === currentConvPhone) {
+            await fetchConversationMessages(currentConvPhone);
+          }
+        }
+      } catch (_) {}
+    };
+  } catch (_) {}
+}
+
+async function loadInbox(silent = false) {
+  const listEl = document.getElementById('inbox-conv-list');
+  if (listEl && !silent && !allInboxConvs.length) {
+    listEl.innerHTML = spin();
+  }
+  try {
+    const res = await fetch('/api/inbox/conversations');
+    const data = await res.json();
+    allInboxConvs = Array.isArray(data.conversations) ? data.conversations : [];
+    updateInboxBadge();
+    renderConversationList();
+  } catch (err) {
+    if (listEl && !silent) {
+      listEl.innerHTML = empty('fas fa-exclamation-triangle', 'تعذر تحميل المحادثات: ' + err.message);
+    }
+  }
+}
+
+function updateInboxBadge() {
+  const totalUnread = allInboxConvs.filter(c => !c.archived).reduce((sum, c) => sum + (c.unread_count || 0), 0);
+  const badge = document.getElementById('inbox-badge');
+  if (badge) {
+    badge.textContent = totalUnread;
+    badge.style.display = totalUnread > 0 ? 'inline-block' : 'none';
+  }
+}
+
+function filterInbox(filter, btn) {
+  currentInboxFilter = filter || 'all';
+  document.querySelectorAll('.inbox-tab').forEach(t => t.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderConversationList();
+}
+
+function searchInbox(query) {
+  currentInboxQuery = (query || '').trim().toLowerCase();
+  renderConversationList();
+}
+
+function escapeHtml(str) {
+  return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function formatShortTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) {
+    return d.toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit' });
+  }
+  return d.toLocaleDateString('ar-MA', { day: '2-digit', month: '2-digit' });
+}
+
+function renderConversationList() {
+  const listEl = document.getElementById('inbox-conv-list');
+  if (!listEl) return;
+
+  let filtered = allInboxConvs.filter(c => {
+    if (currentInboxFilter === 'archived') return !!c.archived;
+    if (c.archived) return false;
+    if (currentInboxFilter === 'unread') return (c.unread_count || 0) > 0;
+    if (currentInboxFilter === 'pending') return c.status === 'pending';
+    if (currentInboxFilter === 'replied') return c.status === 'replied';
+    return true;
+  });
+
+  if (currentInboxQuery) {
+    filtered = filtered.filter(c =>
+      (c.name || '').toLowerCase().includes(currentInboxQuery) ||
+      (c.phone || '').includes(currentInboxQuery) ||
+      (c.last_message || '').toLowerCase().includes(currentInboxQuery)
+    );
+  }
+
+  if (!filtered.length) {
+    listEl.innerHTML = empty('fas fa-comments', 'لا توجد محادثات مطابقة');
+    return;
+  }
+
+  listEl.innerHTML = filtered.map(c => {
+    const isActive = currentConvPhone === c.phone;
+    const isUnread = (c.unread_count || 0) > 0;
+    const avaHtml = c.profile_pic
+      ? `<img src="${escapeHtml(c.profile_pic)}" alt="" onerror="this.remove()" />`
+      : '👤';
+    const pinIcon = c.pinned ? '<i class="fas fa-thumbtack" style="color:var(--yellow);font-size:10px"></i> ' : '';
+    const typePrefix = c.last_message_type && c.last_message_type !== 'text' && c.last_message_type !== 'reply'
+      ? `<span style="color:var(--cyan)">[${escapeHtml(c.last_message_type)}]</span> ` : '';
+
+    return `
+      <div class="conv-item ${isActive ? 'active' : ''} ${isUnread ? 'unread' : ''}" onclick="openConversation('${c.phone}')">
+        <div class="conv-ava">${avaHtml}</div>
+        <div class="conv-info">
+          <div class="conv-name">${pinIcon}${escapeHtml(c.name || c.phone)} <span class="conv-status-dot ${c.status}"></span></div>
+          <div class="conv-phone-sub">+${c.phone}</div>
+          <div class="conv-last">${typePrefix}${escapeHtml((c.last_message || '').substring(0, 60))}</div>
+        </div>
+        <div class="conv-meta">
+          <div class="conv-time">${formatShortTime(c.last_timestamp)}</div>
+          ${isUnread ? `<div class="conv-unread">${c.unread_count}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function openConversation(phone) {
+  const cleanPhone = String(phone || '').replace(/[^0-9]/g, '');
+  if (!cleanPhone) return;
+  currentConvPhone = cleanPhone;
+  currentConvMeta = allInboxConvs.find(c => c.phone === cleanPhone) || { phone: cleanPhone, name: cleanPhone };
+
+  // Show chat UI elements
+  document.getElementById('inbox-empty-state').style.display = 'none';
+  document.getElementById('inbox-chat-header').style.display = 'flex';
+  document.getElementById('inbox-chat-messages').style.display = 'flex';
+  document.getElementById('inbox-composer').style.display = 'flex';
+  document.getElementById('inbox-chat-view').classList.add('mobile-open');
+  document.getElementById('inbox-sidebar').classList.add('mobile-hidden');
+
+  // Populate header
+  const avaEl = document.getElementById('chat-header-ava');
+  avaEl.innerHTML = currentConvMeta.profile_pic
+    ? `<img src="${escapeHtml(currentConvMeta.profile_pic)}" alt="" onerror="this.textContent='👤'" />`
+    : '👤';
+  document.getElementById('chat-header-name').textContent = currentConvMeta.name || ('+' + cleanPhone);
+  document.getElementById('chat-header-phone').textContent = '+' + cleanPhone;
+
+  // Pin icon highlight
+  const pinBtn = document.getElementById('inbox-pin-btn');
+  if (pinBtn) pinBtn.style.color = currentConvMeta.pinned ? 'var(--yellow)' : '';
+
+  // Populate Info & Notes Drawer
+  const noteInput = document.getElementById('inbox-private-note');
+  if (noteInput) noteInput.value = currentConvMeta.note || '';
+  const infoMeta = document.getElementById('inbox-info-meta');
+  if (infoMeta) {
+    const firstDt = currentConvMeta.first_timestamp ? new Date(currentConvMeta.first_timestamp).toLocaleString('ar-MA') : '—';
+    infoMeta.innerHTML = `📱 الهاتف: <b>+${cleanPhone}</b> &nbsp;|&nbsp; 📅 أول تواصل: <b>${firstDt}</b> &nbsp;|&nbsp; 💬 الرسائل: <b>${currentConvMeta.total_messages || 1}</b>`;
+  }
+
+  renderConversationList();
+  await fetchConversationMessages(cleanPhone);
+
+  // Mark as read automatically if unread > 0
+  if (currentConvMeta.unread_count > 0) {
+    fetch('/api/inbox/mark-read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: cleanPhone })
+    }).then(() => {
+      currentConvMeta.unread_count = 0;
+      currentConvMeta.status = 'replied';
+      updateInboxBadge();
+      renderConversationList();
+    }).catch(() => {});
+  }
+}
+
+function closeChat() {
+  document.getElementById('inbox-chat-view')?.classList.remove('mobile-open');
+  document.getElementById('inbox-sidebar')?.classList.remove('mobile-hidden');
+}
+
+async function fetchConversationMessages(phone) {
+  const msgEl = document.getElementById('inbox-chat-messages');
+  if (!msgEl) return;
+  msgEl.innerHTML = spin();
+  try {
+    const res = await fetch(`/api/inbox/messages?phone=${encodeURIComponent(phone)}`);
+    const data = await res.json();
+    currentThreadMessages = Array.isArray(data.messages) ? data.messages : [];
+    renderChatMessages(currentThreadMessages);
+  } catch (err) {
+    msgEl.innerHTML = empty('fas fa-exclamation-triangle', 'فشل تحميل الرسائل: ' + err.message);
+  }
+}
+
+function renderChatMessages(msgs) {
+  const msgEl = document.getElementById('inbox-chat-messages');
+  if (!msgEl) return;
+  if (!msgs.length) {
+    msgEl.innerHTML = empty('fas fa-comment-slash', 'لا توجد رسائل بعد في هذه المحادثة');
+    return;
+  }
+
+  let html = '';
+  let lastDay = '';
+
+  for (const m of msgs) {
+    const d = new Date(m.timestamp);
+    const dayStr = !isNaN(d) ? d.toLocaleDateString('ar-MA', { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric' }) : '';
+    if (dayStr && dayStr !== lastDay) {
+      lastDay = dayStr;
+      html += `<div class="msg-day-sep">${dayStr}</div>`;
+    }
+
+    const isDev = m.sender_type === 'DEVELOPER';
+    const timeStr = !isNaN(d) ? d.toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit' }) : '';
+
+    let mediaHtml = '';
+    if (m.media_data) {
+      if (m.media_type === 'image') {
+        mediaHtml = `<a href="${m.media_data}" download="image.jpg" target="_blank"><img src="${m.media_data}" class="msg-media-img" alt="media" /></a>`;
+      } else if (m.media_type === 'video') {
+        mediaHtml = `<video src="${m.media_data}" controls style="max-width:240px;border-radius:10px;display:block;margin-bottom:6px"></video>`;
+      } else if (m.media_type === 'audio') {
+        mediaHtml = `<audio src="${m.media_data}" controls style="max-width:240px;display:block;margin-bottom:6px"></audio>`;
+      } else {
+        mediaHtml = `<a href="${m.media_data}" download="file" class="btn btn-ghost sm" style="margin-bottom:6px"><i class="fas fa-download"></i> تحميل المرفق</a>`;
+      }
+    }
+
+    const statusIcon = isDev ? ' <i class="fas fa-check-double" style="font-size:10px;opacity:0.85"></i>' : '';
+
+    html += `
+      <div class="msg-bubble ${isDev ? 'dev' : 'user'}">
+        ${mediaHtml}
+        <div>${escapeHtml(m.content || '').replace(/\n/g, '<br>')}</div>
+        <span class="msg-time">${timeStr}${statusIcon}</span>
+      </div>
+    `;
+  }
+
+  msgEl.innerHTML = html;
+  msgEl.scrollTop = msgEl.scrollHeight;
+}
+
+function toggleInboxMsgSearch() {
+  const bar = document.getElementById('inbox-msg-search-bar');
+  if (!bar) return;
+  const shown = bar.style.display === 'block';
+  bar.style.display = shown ? 'none' : 'block';
+  if (!shown) {
+    document.getElementById('inbox-msg-search-inp')?.focus();
+  } else {
+    renderChatMessages(currentThreadMessages);
+  }
+}
+
+function filterChatMessages(q) {
+  const query = (q || '').trim().toLowerCase();
+  if (!query) return renderChatMessages(currentThreadMessages);
+  renderChatMessages(currentThreadMessages.filter(m => (m.content || '').toLowerCase().includes(query)));
+}
+
+function toggleConvInfo() {
+  const drawer = document.getElementById('inbox-info-drawer');
+  if (!drawer) return;
+  drawer.style.display = drawer.style.display === 'block' ? 'none' : 'block';
+}
+
+// Smart Composer: toggle Mic vs Send button & auto-resize
+function handleComposerInput(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+  const hasText = el.value.trim().length > 0;
+  document.getElementById('inbox-mic-btn').style.display = hasText ? 'none' : 'flex';
+  document.getElementById('inbox-send-btn').style.display = hasText ? 'flex' : 'none';
+}
+
+async function sendDevReply() {
+  const inp = document.getElementById('inbox-composer-input');
+  const text = inp ? inp.value.trim() : '';
+  if (!text || !currentConvPhone) return;
+
+  inp.value = '';
+  handleComposerInput(inp);
+
+  // Optimistic append
+  currentThreadMessages.push({
+    id: 'temp_' + Date.now(),
+    sender_type: 'DEVELOPER',
+    content: text,
+    timestamp: new Date().toISOString()
+  });
+  renderChatMessages(currentThreadMessages);
+
+  try {
+    const res = await fetch('/api/inbox/reply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: currentConvPhone,
+        text,
+        bot_phone: currentConvMeta?.bot_phone || ''
+      })
+    });
+    const d = await res.json();
+    if (!res.ok || !d.success) {
+      toast('❌ فشل إرسال الرد: ' + (d.error || 'خطأ غير معروف'), 'err');
+    } else {
+      toast('✅ تم إرسال الرد إلى واتساب بنجاح', 'ok');
+      loadInbox(true);
+    }
+  } catch (err) {
+    toast('❌ خطأ في الإرسال: ' + err.message, 'err');
+  }
+}
+
+// ── Attach Menu, Clipboard Paste (Ctrl+V), & Drag/Drop ────────────────────────
+function toggleAttachMenu() {
+  const menu = document.getElementById('inbox-attach-menu');
+  if (!menu) return;
+  menu.style.display = menu.style.display === 'flex' ? 'none' : 'flex';
+}
+
+function handleFileSelect(input, forcedType) {
+  const file = input.files?.[0];
+  document.getElementById('inbox-attach-menu').style.display = 'none';
+  if (!file) return;
+  input.value = '';
+  processSelectedFile(file, forcedType);
+}
+
+function handleClipboardPaste(e) {
+  const items = e.clipboardData?.items || [];
+  for (const item of items) {
+    if (item.type.startsWith('image/')) {
+      e.preventDefault();
+      const file = item.getAsFile();
+      if (file) processSelectedFile(file, 'image');
+      return;
+    }
+  }
+}
+
+function handleDragDrop(e) {
+  e.preventDefault();
+  document.getElementById('inbox-chat-view')?.classList.remove('drag-over');
+  if (!currentConvPhone) return toast('⚠️ اختر محادثة أولاً لإرفاق الملف', 'warn');
+  const file = e.dataTransfer?.files?.[0];
+  if (file) processSelectedFile(file);
+}
+
+function processSelectedFile(file, forcedType) {
+  if (file.size > 15 * 1024 * 1024) {
+    return toast('⚠️ حجم الملف كبير جداً (الحد الأقصى 15 ميجابايت)', 'warn');
+  }
+  const mime = file.type || 'application/octet-stream';
+  const type = forcedType || (mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'document');
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    const dataUrl = reader.result;
+    const base64 = dataUrl.split(',')[1];
+    showMediaPreview({
+      base64,
+      type,
+      mime,
+      filename: file.name || 'file',
+      previewUrl: dataUrl,
+      ptt: false
+    });
+  };
+  reader.readAsDataURL(file);
+}
+
+function showMediaPreview(mediaObj) {
+  pendingMediaFile = mediaObj;
+  const bar = document.getElementById('inbox-media-preview');
+  const img = document.getElementById('media-preview-img');
+  const vid = document.getElementById('media-preview-video');
+  const aud = document.getElementById('media-preview-audio');
+  const nameEl = document.getElementById('media-preview-name');
+  const capEl = document.getElementById('media-caption-input');
+
+  img.style.display = 'none';
+  vid.style.display = 'none';
+  aud.style.display = 'none';
+
+  if (mediaObj.type === 'image') {
+    img.src = mediaObj.previewUrl;
+    img.style.display = 'block';
+  } else if (mediaObj.type === 'video') {
+    vid.src = mediaObj.previewUrl;
+    vid.style.display = 'block';
+  } else if (mediaObj.type === 'audio') {
+    aud.src = mediaObj.previewUrl;
+    aud.style.display = 'block';
+  }
+
+  nameEl.textContent = `📎 ${mediaObj.filename} (${mediaObj.type})`;
+  if (capEl) capEl.value = '';
+  bar.style.display = 'block';
+  capEl?.focus();
+}
+
+function cancelMediaPreview() {
+  pendingMediaFile = null;
+  document.getElementById('inbox-media-preview').style.display = 'none';
+}
+
+async function sendMediaMessage() {
+  if (!pendingMediaFile || !currentConvPhone) return;
+  const caption = document.getElementById('media-caption-input')?.value.trim() || '';
+  const payload = { ...pendingMediaFile };
+  cancelMediaPreview();
+
+  currentThreadMessages.push({
+    id: 'temp_media_' + Date.now(),
+    sender_type: 'DEVELOPER',
+    content: caption || `[${payload.type}]`,
+    media_type: payload.type,
+    media_data: payload.previewUrl,
+    timestamp: new Date().toISOString()
+  });
+  renderChatMessages(currentThreadMessages);
+
+  try {
+    const res = await fetch('/api/inbox/reply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: currentConvPhone,
+        text: caption,
+        media_base64: payload.base64,
+        media_type: payload.mime || payload.type,
+        media_filename: payload.filename,
+        ptt: !!payload.ptt,
+        bot_phone: currentConvMeta?.bot_phone || ''
+      })
+    });
+    const d = await res.json();
+    if (!res.ok || !d.success) {
+      toast('❌ فشل إرسال المرفق: ' + (d.error || 'خطأ'), 'err');
+    } else {
+      toast('✅ تم إرسال المرفق إلى واتساب!', 'ok');
+      loadInbox(true);
+    }
+  } catch (err) {
+    toast('❌ خطأ في إرسال المرفق: ' + err.message, 'err');
+  }
+}
+
+// ── Voice Recorder (PTT) ──────────────────────────────────────────────────────
+async function startVoiceRecording() {
+  if (!currentConvPhone) return toast('⚠️ اختر محادثة أولاً', 'warn');
+  if (!navigator.mediaDevices?.getUserMedia) {
+    return toast('❌ المتصفح لا يدعم تسجيل الصوت', 'err');
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    audioChunks = [];
+    mediaRecorder = new MediaRecorder(stream);
+    mediaRecorder.ondataavailable = (e) => {
+      if (e.data.size > 0) audioChunks.push(e.data);
+    };
+    mediaRecorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      if (audioChunks.length === 0) return;
+      const blob = new Blob(audioChunks, { type: 'audio/webm' });
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = reader.result;
+        showMediaPreview({
+          base64: dataUrl.split(',')[1],
+          type: 'audio',
+          mime: 'audio/mp4',
+          filename: `voice_${voiceSeconds}s.mp3`,
+          previewUrl: dataUrl,
+          ptt: true
+        });
+      };
+      reader.readAsDataURL(blob);
+    };
+
+    mediaRecorder.start();
+    voiceSeconds = 0;
+    document.getElementById('voice-timer').textContent = '0:00';
+    document.getElementById('inbox-composer').style.display = 'none';
+    document.getElementById('inbox-voice-bar').style.display = 'flex';
+    voiceTimerInterval = setInterval(() => {
+      voiceSeconds++;
+      const m = Math.floor(voiceSeconds / 60);
+      const s = String(voiceSeconds % 60).padStart(2, '0');
+      document.getElementById('voice-timer').textContent = `${m}:${s}`;
+    }, 1000);
+  } catch (err) {
+    toast('❌ تعذر الوصول للميكروفون: ' + err.message, 'err');
+  }
+}
+
+function stopVoiceRecording() {
+  clearInterval(voiceTimerInterval);
+  document.getElementById('inbox-voice-bar').style.display = 'none';
+  document.getElementById('inbox-composer').style.display = 'flex';
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.stop();
+  }
+}
+
+function cancelVoiceRecording() {
+  clearInterval(voiceTimerInterval);
+  audioChunks = [];
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.onstop = () => mediaRecorder.stream?.getTracks().forEach(t => t.stop());
+    mediaRecorder.stop();
+  }
+  document.getElementById('inbox-voice-bar').style.display = 'none';
+  document.getElementById('inbox-composer').style.display = 'flex';
+}
+
+// ── Conversation Actions (Pin, Unread, Archive, Notes, Block, Delete) ─────────
+async function savePrivateNote() {
+  if (!currentConvPhone) return;
+  const note = document.getElementById('inbox-private-note')?.value.trim() || '';
+  try {
+    await fetch('/api/inbox/meta', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: currentConvPhone,
+        note,
+        pinned: !!currentConvMeta?.pinned,
+        archived: !!currentConvMeta?.archived
+      })
+    });
+    if (currentConvMeta) currentConvMeta.note = note;
+    toast('💾 تم حفظ الملاحظة الخاصة', 'ok');
+  } catch (err) {
+    toast('❌ خطأ: ' + err.message, 'err');
+  }
+}
+
+async function pinCurrentConv() {
+  if (!currentConvPhone) return;
+  const nextPinned = !currentConvMeta?.pinned;
+  try {
+    await fetch('/api/inbox/meta', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: currentConvPhone,
+        note: currentConvMeta?.note || '',
+        pinned: nextPinned,
+        archived: !!currentConvMeta?.archived
+      })
+    });
+    if (currentConvMeta) currentConvMeta.pinned = nextPinned;
+    const pinBtn = document.getElementById('inbox-pin-btn');
+    if (pinBtn) pinBtn.style.color = nextPinned ? 'var(--yellow)' : '';
+    toast(nextPinned ? '📌 تم تثبيت المحادثة' : '📍 تم إلغاء التثبيت', 'ok');
+    loadInbox(true);
+  } catch (err) {
+    toast('❌ خطأ: ' + err.message, 'err');
+  }
+}
+
+async function archiveCurrentConv() {
+  if (!currentConvPhone) return;
+  const nextArchived = !currentConvMeta?.archived;
+  try {
+    await fetch('/api/inbox/meta', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: currentConvPhone,
+        note: currentConvMeta?.note || '',
+        pinned: !!currentConvMeta?.pinned,
+        archived: nextArchived
+      })
+    });
+    if (currentConvMeta) currentConvMeta.archived = nextArchived;
+    toast(nextArchived ? '📦 تم أرشفة المحادثة' : '📂 تم استعادة المحادثة من الأرشيف', 'ok');
+    loadInbox(true);
+  } catch (err) {
+    toast('❌ خطأ: ' + err.message, 'err');
+  }
+}
+
+async function markConvUnread() {
+  if (!currentConvPhone) return;
+  try {
+    await fetch('/api/inbox/mark-unread', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: currentConvPhone })
+    });
+    toast('📩 تم تعليم المحادثة كغير مقروءة', 'ok');
+    loadInbox(true);
+  } catch (err) {
+    toast('❌ خطأ: ' + err.message, 'err');
+  }
+}
+
+async function blockInboxUser() {
+  if (!currentConvPhone) return;
+  const ok = await showConfirm({
+    title: '🚫 حظر المستخدم',
+    text: `هل تريد حظر الرقم +${currentConvPhone} من استخدام البوت؟`,
+    confirmText: 'حظر الآن',
+    icon: '🚫',
+    isDanger: true
+  });
+  if (!ok) return;
+  try {
+    const res = await fetch('/api/ban-user', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: currentConvPhone, ban: true })
+    });
+    const d = await res.json();
+    if (d.success) toast(`🚫 تم حظر +${currentConvPhone} بنجاح`, 'ok');
+    else toast('❌ ' + (d.error || 'فشل الحظر'), 'err');
+  } catch (err) {
+    toast('❌ خطأ: ' + err.message, 'err');
+  }
+}
+
+async function deleteCurrentConv() {
+  if (!currentConvPhone) return;
+  const ok = await showConfirm({
+    title: '🗑️ حذف المحادثة',
+    text: `هل أنت متأكد من حذف جميع رسائل المحادثة مع +${currentConvPhone} نهائياً؟`,
+    confirmText: 'نعم، احذف',
+    icon: '🗑️',
+    isDanger: true
+  });
+  if (!ok) return;
+  try {
+    const res = await fetch(`/api/inbox/conversation?phone=${encodeURIComponent(currentConvPhone)}`, { method: 'DELETE' });
+    const d = await res.json();
+    if (d.success) {
+      toast('🗑️ تم حذف المحادثة', 'ok');
+      currentConvPhone = null;
+      document.getElementById('inbox-chat-header').style.display = 'none';
+      document.getElementById('inbox-chat-messages').style.display = 'none';
+      document.getElementById('inbox-composer').style.display = 'none';
+      document.getElementById('inbox-empty-state').style.display = 'flex';
+      closeChat();
+      loadInbox();
+    } else {
+      toast('❌ فشل الحذف: ' + (d.error || ''), 'err');
+    }
+  } catch (err) {
+    toast('❌ خطأ: ' + err.message, 'err');
   }
 }

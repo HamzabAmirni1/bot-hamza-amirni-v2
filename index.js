@@ -134,12 +134,20 @@ let latestAuthInfo = {
   updated_at: null
 };
 
+const inboxSseClients = new Set();
+function broadcastInboxEvent(payload) {
+  const frame = `data: ${JSON.stringify(payload)}\n\n`;
+  for (const clientRes of inboxSseClients) {
+    try { clientRes.write(frame); } catch (_) { inboxSseClients.delete(clientRes); }
+  }
+}
+
 // Health check & API dashboard server for Koyeb
 const PORT = process.env.PORT || 8000;
 http.createServer(async (req, res) => {
   // CORS Headers
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PATCH');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PATCH, DELETE');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, apikey, Authorization');
   
   if (req.method === 'OPTIONS') {
@@ -172,6 +180,9 @@ http.createServer(async (req, res) => {
         }
 
         row.bot_connected = workersMap.size > 0 && Array.from(workersMap.values()).some(w => w.connected);
+        row.active_bots = Array.from(workersMap.values()).filter(w => w.connected).length;
+        row.ram_usage = Math.round(process.memoryUsage().rss / 1024 / 1024) + ' MB';
+        row.last_update = new Date().toISOString();
         row.phone = Array.from(workersMap.entries())
           .filter(([, info]) => info.connected)
           .map(([phone]) => '+' + phone)
@@ -1802,6 +1813,410 @@ ${reply_text}
         return;
       }
 
+      // ══════════════════════════════════════════════════════════════════════════
+      // 💬 INBOX MESSAGING SYSTEM (PRIVATE DEVELOPER MESSAGING)
+      // ══════════════════════════════════════════════════════════════════════════
+
+      // ── GET /api/inbox/stream — Real-time Server-Sent Events stream ──
+      if (endpoint === 'inbox/stream' && req.method === 'GET') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          'Connection': 'keep-alive'
+        });
+        res.write(': connected\n\n');
+        inboxSseClients.add(res);
+        const pingTimer = setInterval(() => {
+          try { res.write(': ping\n\n'); } catch (_) { clearInterval(pingTimer); inboxSseClients.delete(res); }
+        }, 25000);
+        req.on('close', () => {
+          clearInterval(pingTimer);
+          inboxSseClients.delete(res);
+        });
+        return;
+      }
+
+      // ── GET /api/inbox/conversations — list unique conversations aggregated from dev_messages ──
+      if (endpoint === 'inbox/conversations' && req.method === 'GET') {
+        try {
+          const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?select=*&order=timestamp.desc&limit=500', {
+            headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
+          });
+          const messages = await fetchRes.json();
+          if (!Array.isArray(messages)) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, conversations: [] }));
+            return;
+          }
+
+          let notesMap = {};
+          let pinMap = {};
+          let archiveMap = {};
+          try {
+            const memRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=like.inbox_meta_*', {
+              headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
+            });
+            const memRows = await memRes.json();
+            if (Array.isArray(memRows)) {
+              for (const r of memRows) {
+                try {
+                  const key = r.jid.replace('inbox_meta_', '');
+                  const parsed = JSON.parse(r.history || '{}');
+                  if (parsed.note) notesMap[key] = parsed.note;
+                  if (parsed.pinned) pinMap[key] = true;
+                  if (parsed.archived) archiveMap[key] = true;
+                } catch (_) {}
+              }
+            }
+          } catch (_) {}
+
+          const convMap = new Map();
+          for (const msg of messages) {
+            let phone = msg.sender_phone;
+            if (!phone && msg.sender_jid) {
+              phone = msg.sender_jid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+            }
+            if (!phone && msg.text) {
+              const m = msg.text.match(/\((\d{10,15})\):/);
+              if (m) phone = m[1];
+            }
+            if (!phone) continue;
+
+            const cleanPhone = phone.replace(/[^0-9]/g, '');
+            const isDevOnly = msg.sender_name === 'Developer (Hamza Amirni)';
+            const msgText = isDevOnly
+              ? (msg.reply_text || msg.text || '[Media]')
+              : (msg.text ? msg.text.replace(/^.*?:\s*/, '') : (msg.media_type ? '[' + msg.media_type + ']' : ''));
+            const msgTime = msg.reply_timestamp && isDevOnly ? msg.reply_timestamp : (msg.timestamp || msg.created_at || new Date().toISOString());
+
+            if (!convMap.has(cleanPhone)) {
+              convMap.set(cleanPhone, {
+                phone: cleanPhone,
+                jid: msg.sender_jid || (cleanPhone + '@s.whatsapp.net'),
+                name: (!isDevOnly && msg.sender_name) ? msg.sender_name : cleanPhone,
+                profile_pic: msg.profile_pic || null,
+                last_message: msgText,
+                last_message_type: msg.media_type || (isDevOnly ? 'reply' : 'text'),
+                last_timestamp: msgTime,
+                first_timestamp: msg.timestamp || msg.created_at || msgTime,
+                unread_count: (!isDevOnly && !msg.replied) ? 1 : 0,
+                status: msg.replied ? 'replied' : 'pending',
+                bot_phone: msg.bot_phone || null,
+                platform: msg.platform || 'private',
+                note: notesMap[cleanPhone] || '',
+                pinned: !!pinMap[cleanPhone],
+                archived: !!archiveMap[cleanPhone],
+                total_messages: 1
+              });
+            } else {
+              const c = convMap.get(cleanPhone);
+              c.total_messages++;
+              if (!isDevOnly && msg.sender_name && c.name === cleanPhone) c.name = msg.sender_name;
+              if (msg.profile_pic && !c.profile_pic) c.profile_pic = msg.profile_pic;
+              if (!isDevOnly && !msg.replied) c.unread_count++;
+              c.first_timestamp = msg.timestamp || msg.created_at || c.first_timestamp;
+            }
+          }
+
+          const conversations = Array.from(convMap.values()).sort((a, b) => {
+            if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+            return new Date(b.last_timestamp) - new Date(a.last_timestamp);
+          });
+
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, count: conversations.length, conversations }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err.message }));
+        }
+        return;
+      }
+
+      // ── GET /api/inbox/messages — retrieve conversation thread for a phone ──
+      if (endpoint === 'inbox/messages' && req.method === 'GET') {
+        try {
+          const u = new URL(req.url, 'http://localhost');
+          const phone = u.searchParams.get('phone') || '';
+          const cleanPhone = phone.replace(/[^0-9]/g, '');
+          if (!cleanPhone) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'phone is required' }));
+            return;
+          }
+
+          const fetchRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}&order=timestamp.asc`, {
+            headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
+          });
+          const rows = await fetchRes.json();
+          const msgs = Array.isArray(rows) ? rows : [];
+
+          const thread = [];
+          for (const r of msgs) {
+            const isDevOnly = r.sender_name === 'Developer (Hamza Amirni)';
+            if (!isDevOnly) {
+              thread.push({
+                id: r.id,
+                sender_type: 'USER',
+                sender_name: r.sender_name || cleanPhone,
+                content: r.text ? r.text.replace(/^.*?:\s*/, '') : (r.media_type ? '[' + r.media_type + ']' : ''),
+                media_type: r.media_type || null,
+                media_data: r.media_data || null,
+                timestamp: r.timestamp || r.created_at || new Date().toISOString(),
+                replied: !!r.replied
+              });
+            }
+
+            if (r.replied && r.reply_text) {
+              thread.push({
+                id: (r.id || '') + '_reply',
+                sender_type: 'DEVELOPER',
+                sender_name: 'Hamza Amirni',
+                content: r.reply_text,
+                media_type: r.reply_media_type || (isDevOnly ? r.media_type : null) || null,
+                media_data: r.reply_media_data || (isDevOnly ? r.media_data : null) || null,
+                timestamp: r.reply_timestamp || r.timestamp || new Date().toISOString(),
+                delivery_status: 'delivered'
+              });
+            }
+          }
+
+          thread.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, phone: cleanPhone, count: thread.length, messages: thread }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err.message }));
+        }
+        return;
+      }
+
+      // ── POST /api/inbox/reply — send reply from dashboard to user on WhatsApp ──
+      if (endpoint === 'inbox/reply' && req.method === 'POST') {
+        let body = '';
+        req.on('data', c => body += c);
+        req.on('end', async () => {
+          try {
+            const { phone, jid, text, media_base64, media_type, media_filename, ptt, bot_phone } = JSON.parse(body || '{}');
+            const targetPhone = (phone || jid || '').replace(/[^0-9]/g, '');
+            if (!targetPhone) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'phone or jid is required' }));
+              return;
+            }
+
+            const targetJid = targetPhone + '@s.whatsapp.net';
+            const cleanBotPhone = (bot_phone || '').replace(/[^0-9]/g, '');
+            const targetWorker = cleanBotPhone ? getActiveWorker(cleanBotPhone) : getActiveWorker();
+
+            if (!targetWorker) {
+              res.writeHead(503, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'No active WhatsApp bot connected to send the reply' }));
+              return;
+            }
+
+            const formattedHeader = 
+`╭━━━━━━━━━━━━━━━━━━━━━╮
+│   📣 *رسالة من المطور*
+│   ⚡ *bot amirni hamza*
+╰━━━━━━━━━━━━━━━━━━━━━╯
+
+👨‍💻 *حمزة اعمرني — Hamza Amirni*
+━━━━━━━━━━━━━━━━━━━━━
+
+${text || ''}
+
+━━━━━━━━━━━━━━━━━━━━━
+📸 *Instagram:* @hamza_amirni_01
+📢 *قناة الواتساب:* https://whatsapp.com/channel/0029ValXRoHCnA7yKopcrn1p
+╰━━━━━━━━━━━━━━━━━━━━━╯`;
+
+            targetWorker.postMessage({
+              type: 'send_msg',
+              jid: targetJid,
+              text: media_base64 ? (text || '') : formattedHeader,
+              media_base64: media_base64 || null,
+              media_type: media_type || null,
+              media_filename: media_filename || null,
+              ptt: !!ptt
+            });
+
+            const savedText = text || (media_type ? '[' + media_type + ']' : '');
+            try {
+              const fetchPending = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?sender_phone=eq.${targetPhone}&replied=eq.false&order=timestamp.desc&limit=1`, {
+                headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
+              });
+              const pendingRows = await fetchPending.json();
+              if (pendingRows && pendingRows.length > 0) {
+                const targetId = pendingRows[0].id;
+                await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?id=eq.${targetId}`, {
+                  method: 'PATCH',
+                  headers: {
+                    'apikey': SB_KEY,
+                    'Authorization': 'Bearer ' + SB_KEY,
+                    'Content-Type': 'application/json'
+                  },
+                  body: JSON.stringify({
+                    replied: true,
+                    reply_text: savedText,
+                    reply_timestamp: new Date().toISOString()
+                  })
+                });
+              } else {
+                await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages', {
+                  method: 'POST',
+                  headers: {
+                    'apikey': SB_KEY,
+                    'Authorization': 'Bearer ' + SB_KEY,
+                    'Content-Type': 'application/json'
+                  },
+                  body: JSON.stringify({
+                    id: (await import('crypto')).randomUUID(),
+                    sender_name: 'Developer (Hamza Amirni)',
+                    sender_phone: targetPhone,
+                    sender_jid: targetJid,
+                    text: savedText,
+                    replied: true,
+                    reply_text: savedText,
+                    timestamp: new Date().toISOString(),
+                    reply_timestamp: new Date().toISOString()
+                  })
+                });
+              }
+            } catch (_) {}
+
+            broadcastInboxEvent({
+              type: 'dev_reply',
+              phone: targetPhone,
+              text: savedText,
+              media_type: media_type || null,
+              timestamp: new Date().toISOString()
+            });
+
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, delivered: true, jid: targetJid }));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
+          }
+        });
+        return;
+      }
+
+      // ── POST /api/inbox/mark-read — mark conversation as read ──
+      if (endpoint === 'inbox/mark-read' && req.method === 'POST') {
+        let body = '';
+        req.on('data', c => body += c);
+        req.on('end', async () => {
+          try {
+            const { phone } = JSON.parse(body || '{}');
+            const cleanPhone = (phone || '').replace(/[^0-9]/g, '');
+            if (cleanPhone) {
+              await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}&replied=eq.false`, {
+                method: 'PATCH',
+                headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ replied: true })
+              });
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true }));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
+          }
+        });
+        return;
+      }
+
+      // ── POST /api/inbox/mark-unread — mark latest user message as unread ──
+      if (endpoint === 'inbox/mark-unread' && req.method === 'POST') {
+        let body = '';
+        req.on('data', c => body += c);
+        req.on('end', async () => {
+          try {
+            const { phone } = JSON.parse(body || '{}');
+            const cleanPhone = (phone || '').replace(/[^0-9]/g, '');
+            if (cleanPhone) {
+              const latestRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}&sender_name=neq.Developer%20(Hamza%20Amirni)&order=timestamp.desc&limit=1`, {
+                headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
+              });
+              const latestRows = await latestRes.json();
+              if (latestRows && latestRows[0]) {
+                await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?id=eq.${latestRows[0].id}`, {
+                  method: 'PATCH',
+                  headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ replied: false })
+                });
+              }
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true }));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
+          }
+        });
+        return;
+      }
+
+      // ── POST /api/inbox/meta — pin, archive, or save private note ──
+      if (endpoint === 'inbox/meta' && req.method === 'POST') {
+        let body = '';
+        req.on('data', c => body += c);
+        req.on('end', async () => {
+          try {
+            const { phone, note, pinned, archived } = JSON.parse(body || '{}');
+            const cleanPhone = (phone || '').replace(/[^0-9]/g, '');
+            if (!cleanPhone) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'phone is required' }));
+              return;
+            }
+
+            const metaKey = 'inbox_meta_' + cleanPhone;
+            const metaPayload = { note: note || '', pinned: !!pinned, archived: !!archived };
+            await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+              method: 'POST',
+              headers: {
+                'apikey': SB_KEY,
+                'Authorization': 'Bearer ' + SB_KEY,
+                'Content-Type': 'application/json',
+                'Prefer': 'resolution=merge-duplicates'
+              },
+              body: JSON.stringify([{ jid: metaKey, history: JSON.stringify(metaPayload) }])
+            });
+
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, meta: metaPayload }));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
+          }
+        });
+        return;
+      }
+
+      // ── DELETE /api/inbox/conversation — delete conversation messages from Supabase ──
+      if (endpoint === 'inbox/conversation' && req.method === 'DELETE') {
+        try {
+          const u = new URL(req.url, 'http://localhost');
+          const phone = u.searchParams.get('phone') || '';
+          const cleanPhone = phone.replace(/[^0-9]/g, '');
+          if (cleanPhone) {
+            await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}`, {
+              method: 'DELETE',
+              headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
+            });
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, deleted: cleanPhone }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err.message }));
+        }
+        return;
+      }
+
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Endpoint not found' }));
       return;
@@ -2113,6 +2528,15 @@ function startBotWorker(phone, isManual = false) {
         leaderboardMap.set(p, prev);
         leaderboardDirty = true;
       }
+    } else if (msg?.type === 'inbox_new_message') {
+      broadcastInboxEvent({
+        type: 'new_message',
+        phone: msg.phone || '',
+        name: msg.name || '',
+        text: msg.text || '',
+        media_type: msg.media_type || null,
+        timestamp: msg.timestamp || new Date().toISOString()
+      });
     }
   });
 
