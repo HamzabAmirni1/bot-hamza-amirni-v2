@@ -2500,10 +2500,10 @@ function startBotWorker(phone, isManual = false) {
     const s = chunk.toString();
     if (s.includes('Stream Errored (conflict)')) {
       global._workerConflicts[cleanPhone] = Date.now();
-      console.log(`⚠️ [+${cleanPhone}] Stream conflict detected on WhatsApp socket. Allowing graceful disconnect before retry...`);
+      console.log(`⚠️ [+${cleanPhone}] Stream conflict detected on WhatsApp socket. Terminating worker cleanly before retry...`);
       setTimeout(() => {
         try { w.terminate(); } catch (_) {}
-      }, 4000);
+      }, 300);
     }
   });
 
@@ -2562,7 +2562,7 @@ function startBotWorker(phone, isManual = false) {
     global._workerExitCounts[cleanPhone] = exitCount;
 
     // Fast auto-restart on conflict, but backoff if a bot is repeatedly crashing or logged out (saves CPU & RAM)
-    let delayMs = isRecentConflict ? 8000 : 3000;
+    let delayMs = isRecentConflict ? 12000 : 4000;
     if (exitCount > 5) {
       delayMs = 60000; // wait 60s
       console.log(`⚠️ Worker +${cleanPhone} exited ${exitCount} times. Backing off for 60s to save CPU & RAM...`);
@@ -2587,12 +2587,32 @@ function startBotWorker(phone, isManual = false) {
 async function restoreAllSessions() {
   console.log(`☁️ Restoring all connected sessions from Supabase...`);
   try {
-    const res = await fetch(
-      `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?select=session_data,phone_number,status&order=updated_at.desc&limit=50`,
-      { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } }
-    );
-    if (!res.ok) return;
-    const rows = await res.json();
+    let rows = null;
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      try {
+        const res = await fetch(
+          `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?select=session_data,phone_number,status&order=updated_at.desc&limit=50`,
+          {
+            headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
+            signal: AbortSignal.timeout(12000)
+          }
+        );
+        if (res.ok) {
+          rows = await res.json();
+          break;
+        }
+        console.warn(`⚠️ [Session Restore] Supabase returned HTTP ${res.status} (attempt ${attempt}/4)`);
+      } catch (fetchErr) {
+        console.warn(`⚠️ [Session Restore] Fetch error (attempt ${attempt}/4): ${fetchErr.message}`);
+      }
+      if (attempt < 4) await new Promise(r => setTimeout(r, 4000));
+    }
+
+    if (!Array.isArray(rows)) {
+      console.error('❌ [Session Restore] Failed to fetch sessions from Supabase after 4 attempts! Spawning default bot...');
+      startBotWorker(BOT_PHONE);
+      return;
+    }
 
     let count = 0;
     const seenPhones = new Set();
