@@ -156,6 +156,7 @@ function goPage(id, el) {
   
   const targetNav = el || Array.from(document.querySelectorAll('.nv')).find(n => n.getAttribute('onclick')?.includes(`'${id}'`));
   if (targetNav) targetNav.classList.add('active');
+  document.querySelectorAll('.mobile-nav-item').forEach(i => i.classList.toggle('active', i.dataset.page === id));
   
   closeSB();
   localStorage.setItem('active_page', id);
