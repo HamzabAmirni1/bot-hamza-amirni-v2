@@ -2464,6 +2464,7 @@ function startBotWorker(phone, isManual = false) {
       const wasAlreadyConnected = !!botInfo.connected;
       botInfo.connected = true;
       botInfo.pairingCode = null;
+      if (global._workerExitCounts) global._workerExitCounts[cleanPhone] = 0;
       if (!wasAlreadyConnected) {
         // Immediately clear pairing code and set status to connected in Supabase (once per connection)
         fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
@@ -2502,6 +2503,7 @@ function startBotWorker(phone, isManual = false) {
   if (!global._workerRestarts[cleanPhone])  global._workerRestarts[cleanPhone]  = 0;
   if (!global._workerConflicts[cleanPhone]) global._workerConflicts[cleanPhone] = 0;
 
+  let connFailTimes = [];
   w.stdout.on('data', (chunk) => {
     const s = chunk.toString();
     if (s.includes('Stream Errored (conflict)')) {
@@ -2510,6 +2512,18 @@ function startBotWorker(phone, isManual = false) {
       setTimeout(() => {
         try { w.terminate(); } catch (_) {}
       }, 300);
+    } else if (s.includes('Connection Failure')) {
+      const nowCf = Date.now();
+      connFailTimes.push(nowCf);
+      connFailTimes = connFailTimes.filter(t => nowCf - t < 30000);
+      if (connFailTimes.length >= 4) {
+        connFailTimes = [];
+        global._workerConflicts[cleanPhone] = nowCf;
+        console.log(`⚠️ [+${cleanPhone}] Connection Failure spinloop detected (4x in 30s). Cooling down 20s before fresh reconnect...`);
+        setTimeout(() => {
+          try { w.terminate(); } catch (_) {}
+        }, 300);
+      }
     }
   });
 
@@ -2567,8 +2581,8 @@ function startBotWorker(phone, isManual = false) {
     const exitCount = (global._workerExitCounts[cleanPhone] || 0) + 1;
     global._workerExitCounts[cleanPhone] = exitCount;
 
-    // Fast auto-restart on conflict, but backoff if a bot is repeatedly crashing or logged out (saves CPU & RAM)
-    let delayMs = isRecentConflict ? 12000 : 4000;
+    // Cooldown on conflict / Connection Failure spinloop, backoff if repeatedly crashing
+    let delayMs = isRecentConflict ? 20000 : 4000;
     if (exitCount > 5) {
       delayMs = 60000; // wait 60s
       console.log(`⚠️ Worker +${cleanPhone} exited ${exitCount} times. Backing off for 60s to save CPU & RAM...`);
