@@ -1,38 +1,78 @@
+import { askGeminiVision, getSmartAIReply } from '../lib/gemini.js';
+import { cleanAIResponse } from '../lib/ai.js';
 import axios from 'axios';
-import { getSmartAIReply, askGeminiVision } from '../lib/gemini.js';
 
-// Free high-speed image uploaders for reverse lookup
-async function uploadToSavedly(buffer, ext = 'jpg') {
-	const fd = new FormData();
-	fd.append('file', new Blob([buffer], { type: 'image/jpeg' }), `image_${Date.now()}.${ext}`);
-	const res = await axios.post('https://savedly.net/api/upload', fd, {
-		headers: {
-			'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-			'Origin': 'https://savedly.net',
-			'Referer': 'https://savedly.net/'
-		},
-		timeout: 15000
-	});
-	const data = res.data;
-	const id = data?.id || String(data?.url || data?.link || '').match(/\/f\/([a-z0-9]+)/i)?.[1];
-	if (id) return `https://cdn.savedly.net/${id}`;
-	if (data?.url) return data.url;
-	throw new Error('Upload failed');
+async function fetchWikipediaSummary(query) {
+	if (!query) return null;
+	for (const lang of ['ar', 'fr', 'en']) {
+		try {
+			const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=1&format=json`;
+			const sRes = await fetch(searchUrl, {
+				headers: { 'User-Agent': 'BotHamzaAmirni/2.5' },
+				signal: AbortSignal.timeout(5000)
+			});
+			if (!sRes.ok) continue;
+			const sJson = await sRes.json();
+			const title = sJson?.query?.search?.[0]?.title;
+			if (!title) continue;
+
+			const sumUrl = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
+			const r = await fetch(sumUrl, {
+				headers: { 'User-Agent': 'BotHamzaAmirni/2.5' },
+				signal: AbortSignal.timeout(5000)
+			});
+			if (!r.ok) continue;
+			const data = await r.json();
+			if (data?.extract && data.extract.length > 30) {
+				return { title: data.title || title, extract: data.extract, lang };
+			}
+		} catch (_) {}
+	}
+	return null;
 }
 
-async function uploadToTmpfiles(buffer, ext = 'jpg') {
-	const FormDataNode = (await import('form-data')).default;
-	const form = new FormDataNode();
-	form.append('file', buffer, { filename: `search_${Date.now()}.${ext}`, contentType: 'image/jpeg' });
-	const res = await axios.post('https://tmpfiles.org/api/v1/upload', form, {
-		headers: form.getHeaders(),
-		timeout: 15000
-	});
-	if (res.data?.status === 'success' && res.data?.data?.url) {
-		// Convert tmpfiles.org/123/file.jpg to direct tmpfiles.org/dl/123/file.jpg
-		return res.data.data.url.replace('tmpfiles.org/', 'tmpfiles.org/dl/');
+async function fetchWebSnippets(query) {
+	if (!query) return [];
+	const results = [];
+	try {
+		const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+			headers: {
+				'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+				'Accept-Language': 'ar,fr;q=0.9,en;q=0.8'
+			},
+			signal: AbortSignal.timeout(7000)
+		});
+		if (!res.ok) return results;
+		const html = await res.text();
+		const titleRe = /<a[^>]+class="result__a"[^>]*>([\s\S]*?)<\/a>/g;
+		const snipRe = /<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
+		let m1, m2;
+		while ((m1 = titleRe.exec(html)) !== null && results.length < 4) {
+			m2 = snipRe.exec(html);
+			const title = m1[1].replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim();
+			const snippet = m2 ? m2[1].replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim() : '';
+			if (title && snippet) {
+				results.push({ title, snippet });
+			}
+		}
+	} catch (_) {}
+	return results;
+}
+
+async function fallbackOcrText(imgBuffer) {
+	try {
+		const fd = new (await import('form-data')).default();
+		fd.append('base64Image', 'data:image/jpeg;base64,' + imgBuffer.toString('base64'));
+		fd.append('language', 'ara');
+		fd.append('isOverlayRequired', 'false');
+		const ocrRes = await axios.post('https://api.ocr.space/parse/image', fd, {
+			headers: { ...fd.getHeaders(), apikey: 'helloworld' },
+			timeout: 15000
+		});
+		return ocrRes.data?.ParsedResults?.[0]?.ParsedText?.trim() || '';
+	} catch (_) {
+		return '';
 	}
-	throw new Error('tmpfiles failed');
 }
 
 const handler = async (m, { conn, text, usedPrefix, command }) => {
@@ -41,79 +81,101 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 
 	if (!mime || !mime.startsWith('image')) {
 		return m.reply(
-			`🔍 *البحث العكسي عن الصور (Reverse Image Search / Google Lens)*\n` +
+			`🔍 *البحث الذكي عن محتوى الصور (.searchimg)*\n` +
 			`━━━━━━━━━━━━━━━━━━━━\n` +
-			`ابحث عن أصل أي صورة، الأشخاص أو المنتجات المشابهة لها على الإنترنت عبر محركات البحث العالمية.\n\n` +
+			`أرسل أي صورة وسيفحصها البوت ويجمع لك جميع المعلومات والشروحات والنتائج مكتوبة مباشرة داخل واتساب (بدون روابط خارجية — يشتغل حتى بـ *6 وبدون إنترنت للمواقع).\n\n` +
 			`📌 *طريقة الاستعمال:*\n` +
 			`1. أرسل صورة مع كتابة: *${usedPrefix + command}*\n` +
-			`2. أو قم بالرد (Reply) على أي صورة واكتب: *${usedPrefix + command}*\n\n` +
+			`2. أو قم بالرد (Reply) على أي صورة واكتب: *${usedPrefix + command}*\n` +
+			`3. ويمكنك إضافة سؤال مع الصورة: *${usedPrefix + command} شنو هاد الشي وفين كاين؟*\n\n` +
 			`⚡ *bot amirni hamza*`
 		);
 	}
 
 	await m.react('🔍');
-	await m.reply('⏳ *جاري فحص الصورة والبحث عن مصادرها وشبيهاتها...*');
+	await m.reply('⏳ *جاري فحص الصورة واستخراج جميع المعلومات من الويب مباشرة هنا...*');
 
 	let imgBuffer = null;
 	try {
 		imgBuffer = await quoted.download();
-	} catch (err) {
+	} catch (_) {
 		await m.react('❌');
 		return m.reply('❌ تعذر تحميل الصورة من واتساب. حاول مجدداً.');
 	}
 
-	if (!imgBuffer || imgBuffer.length < 500) {
+	if (!imgBuffer || imgBuffer.length < 300) {
 		await m.react('❌');
 		return m.reply('❌ ملف الصورة غير صالح.');
 	}
 
-	// 1. Upload image to get public URL for Google Lens & Yandex
-	let publicUrl = null;
+	const visionSystem =
+		`أنت محرك بحث بصري وموسوعة شاملة لمستخدمي واتساب الذين لا يملكون إنترنت لفتح المواقع الخارجية. ` +
+		`مهمتك إعطاء المستخدم كل المعلومات الكافية مباشرة في النص دون وضع أي روابط أو URLs. ` +
+		`في السطر الأول بالضبط اكتب:\nQUERY: <كلمة أو جملة بحث قصيرة ودقيقة تصف اسم الشيء/الشخص/المنتج/المكان بالإنجليزية أو العربية>\n` +
+		`ثم اكتب تقريراً شاملاً ومرتباً بالعربية (أو الدارجة الواضحة) يشرح كل التفاصيل: الاسم الكامل، الوصف، الأصل أو العلامة التجارية، الاستخدامات أو المعلومات التاريخية/العلمية، وإجابة سؤال المستخدم إن وجد.`;
+
+	const visionPrompt = text
+		? `افحص هذه الصورة وأجب عن سؤال المستخدم التالي بالتفصيل: "${text}"`
+		: `افحص هذه الصورة بدقة وتعرّف على ما فيها (شخصية، منتج، مكان، نص، حيوان، أو أي عنصر) واعطني كل المعلومات الكاملة عنه مباشرة في النص بدون روابط.`;
+
+	let aiAnalysis = '';
+	let searchQuery = text || '';
+
 	try {
-		publicUrl = await uploadToTmpfiles(imgBuffer);
+		const rawVision = await askGeminiVision(imgBuffer, mime, visionPrompt, visionSystem);
+		if (rawVision) {
+			const qMatch = rawVision.match(/^QUERY:\s*(.+)$/im);
+			if (qMatch) {
+				searchQuery = qMatch[1].trim();
+				aiAnalysis = rawVision.replace(/^QUERY:\s*.+\n?/im, '').trim();
+			} else {
+				aiAnalysis = rawVision.trim();
+			}
+		}
 	} catch (_) {
-		try {
-			publicUrl = await uploadToSavedly(imgBuffer);
-		} catch (_) {}
+		// Fallback to OCR if Gemini Vision failed
+		const ocrTxt = await fallbackOcrText(imgBuffer);
+		if (ocrTxt) {
+			searchQuery = ocrTxt.split('\n')[0].slice(0, 80);
+			aiAnalysis = `📝 *النص المستخرج من الصورة:*\n${ocrTxt}\n\n` +
+				(await getSmartAIReply(`اشرح ولخّص المعلومات المتعلقة بهذا النص:\n${ocrTxt}`).catch(() => '') || '');
+		}
 	}
 
-	// 2. Generate search engine deep links
-	const googleLensUrl = publicUrl
-		? `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(publicUrl)}`
-		: `https://images.google.com/`;
+	// Fetch real encyclopedic & web search text snippets directly on server (NO links shown to user)
+	const [wiki, webSnippets] = await Promise.all([
+		fetchWikipediaSummary(searchQuery),
+		fetchWebSnippets(searchQuery)
+	]);
 
-	const yandexUrl = publicUrl
-		? `https://yandex.com/images/search?rpt=imageview&url=${encodeURIComponent(publicUrl)}`
-		: `https://yandex.com/images/`;
+	if (!aiAnalysis && !wiki && webSnippets.length === 0) {
+		await m.react('❌');
+		return m.reply('❌ تعذر التعرف على الصورة حالياً، حاول بصورة أوضح أو أضف وصفاً مع الأمر.');
+	}
 
-	const bingUrl = publicUrl
-		? `https://www.bing.com/images/searchbyimage?cbir=sbi&imgurl=${encodeURIComponent(publicUrl)}`
-		: `https://www.bing.com/visualsearch`;
+	let msg = `🔍 *نتائج البحث الشاملة عن الصورة:*\n━━━━━━━━━━━━━━━━━━━━\n`;
 
-	// 3. Real AI Vision analysis of the image content
-	let aiAnalysis = '';
-	try {
-		const aiPrompt = `قم بتحليل ما يظهر في هذه الصورة بدقة (أشخاص، منتج، مكان، نص، أو شعار) واذكر أهم الكلمات المفتاحية للبحث عنها${text ? `: ${text}` : ''}.`;
-		aiAnalysis = await askGeminiVision(imgBuffer, mime, aiPrompt).catch(async () => {
-			if (publicUrl) return await getSmartAIReply(`${aiPrompt} (${publicUrl})`).catch(() => '');
-			return '';
+	if (aiAnalysis) {
+		msg += `\n🧠 *التحليل والمعلومات التفصيلية:*\n${cleanAIResponse(aiAnalysis)}\n`;
+	}
+
+	if (wiki) {
+		msg += `\n📚 *معلومات موسوعية (${wiki.title}):*\n${wiki.extract.slice(0, 550)}${wiki.extract.length > 550 ? '...' : ''}\n`;
+	}
+
+	if (webSnippets.length > 0) {
+		msg += `\n🌐 *مقتطفات من نتائج البحث في الويب:*\n`;
+		webSnippets.forEach((s, i) => {
+			msg += `\n*${i + 1}. ${s.title}*\n💬 ${s.snippet}\n`;
 		});
-	} catch (_) {}
+	}
 
-	const caption =
-		`🔍 *نتائج البحث عن الصورة (Visual Search)*\n` +
-		`━━━━━━━━━━━━━━━━━━━━\n` +
-		(publicUrl ? `🌐 *رابط الصورة المرفوعة:*\n${publicUrl}\n\n` : '') +
-		`🔗 *محركات البحث العكسي المباشرة:*\n` +
-		`• 🔎 *Google Lens:* \n${googleLensUrl}\n\n` +
-		`• 🇷🇺 *Yandex Visual:* \n${yandexUrl}\n\n` +
-		`• 🟦 *Bing Visual Search:* \n${bingUrl}\n` +
-		`━━━━━━━━━━━━━━━━━━━━\n` +
-		(aiAnalysis ? `💡 *تحليل الذكاء الاصطناعي لمحتوى الصورة:*\n${aiAnalysis.slice(0, 500)}\n\n` : '') +
-		`⚡ *bot amirni hamza*`;
+	// Strip any stray URLs so *6 users never receive unusable raw links
+	msg = msg.replace(/https?:\/\/\S+/gi, '').replace(/\n{3,}/g, '\n\n').trim();
+	msg += `\n━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza • كل المعلومات مباشرة بدون الحاجة لفتح مواقع*`;
 
 	await m.react('✅');
-	return m.reply(caption);
+	return m.reply(msg);
 };
 
 handler.help = ['searchimg', 'googlelens'];

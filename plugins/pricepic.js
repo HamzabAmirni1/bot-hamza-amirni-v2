@@ -1,28 +1,10 @@
 import { getSmartAIReply, askGeminiVision } from '../lib/gemini.js';
-import axios from 'axios';
-
-async function uploadToTmp(buffer) {
-	try {
-		const FormDataNode = (await import('form-data')).default;
-		const form = new FormDataNode();
-		form.append('file', buffer, { filename: `prod_${Date.now()}.jpg`, contentType: 'image/jpeg' });
-		const res = await axios.post('https://tmpfiles.org/api/v1/upload', form, {
-			headers: form.getHeaders(),
-			timeout: 15000
-		});
-		if (res.data?.status === 'success' && res.data?.data?.url) {
-			return res.data.data.url.replace('tmpfiles.org/', 'tmpfiles.org/dl/');
-		}
-	} catch (_) {}
-	return null;
-}
 
 const handler = async (m, { conn, text, usedPrefix, command }) => {
 	const quoted = m.quoted ? m.quoted : m;
 	const mime = (quoted.msg || quoted).mimetype || '';
 
 	let itemQuery = text || '';
-	let uploadedUrl = null;
 	let imgBuf = null;
 
 	if (mime && mime.startsWith('image')) {
@@ -30,9 +12,6 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 		await m.reply('📸 *جاري فحص صورة المنتج وتحديد الموديل ومقارنة الأسعار في المغرب والعالم...*');
 		try {
 			imgBuf = await quoted.download();
-			if (imgBuf) {
-				uploadedUrl = await uploadToTmp(imgBuf);
-			}
 		} catch (_) {}
 	} else if (!itemQuery && m.quoted?.text) {
 		itemQuery = m.quoted.text;
@@ -70,7 +49,7 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 
 	const userPrompt = itemQuery
 		? `ما هو السعر التقريبي وتفاصيل المنتج التالي في السوق المغربي والعالمي: "${itemQuery}"؟`
-		: `بناءً على هذا المنتج المرفوع في الرابط (${uploadedUrl || 'صورة منتج تجاري معروض'}), ما هو اسمه، مواصفاته، وثمنه التقديري جديد ومستعمل بالدرهم المغربي؟`;
+		: `ما هو اسم ومواصفات وثمن هذا المنتج التقديري جديد ومستعمل بالدرهم المغربي؟`;
 
 	try {
 		let reply = null;
@@ -86,15 +65,11 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 		if (!reply) throw new Error('الخدمة مشغولة حالياً');
 		await m.react('✅');
 
-		const lensLink = uploadedUrl
-			? `\n\n🔍 *البحث عن عروض بيع مطابقة في Google:*\nhttps://lens.google.com/uploadbyurl?url=${encodeURIComponent(uploadedUrl)}\n`
-			: '';
-
+		const cleanReply = reply.replace(/https?:\/\/\S+/gi, '').trim();
 		return m.reply(
 			`💰 *تقرير تسعير وقيمة المنتج:*\n` +
 			`━━━━━━━━━━━━━━━━━━━━\n` +
-			reply +
-			lensLink +
+			cleanReply +
 			`\n━━━━━━━━━━━━━━━━━━━━\n` +
 			`⚡ *bot amirni hamza • تسوق بذكاء وبأحسن ثمن*`
 		);
