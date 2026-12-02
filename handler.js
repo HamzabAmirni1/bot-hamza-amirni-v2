@@ -1038,19 +1038,19 @@ export async function handler(chatUpdate) {
 						let modeNotice = '';
 						if (blockedReason === 'admin') {
 							modeNotice = t(
-								`🛡️ *Bot is in ADMIN MODE*\n━━━━━━━━━━━━━━━━━━━━━\nSorry, the bot is currently in *Admin Mode* and only works for the owner.\n\n📢 *Join our WhatsApp Channel to stay updated:*\n🔗 ${channelLink}\n\n📸 *Follow on Instagram:*\n👉 ${igLink}\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza • Hamza Amirni*`,
+								`🛡️ *Bot is in ADMIN MODE*\n━━━━━━━━━━━━━━━━━━━━━\nSorry, the bot is currently in *Admin Mode* and only works for the owner.\n\n📩 *Contact Developer Directly:*\nSend your message using:\n← *.msgtodev* your message here\n\n📢 *Join our WhatsApp Channel to stay updated:*\n🔗 ${channelLink}\n\n📸 *Follow on Instagram:*\n👉 ${igLink}\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza • Hamza Amirni*`,
 
-								`🛡️ *البوت في وضع المشرفين (Admin Mode)*\n━━━━━━━━━━━━━━━━━━━━━\nعذراً! البوت حالياً في وضع المشرفين فقط.\n\n📢 *انضم لقناتنا على واتساب لتعرف آخر الأخبار:*\n🔗 ${channelLink}\n\n📸 *تابعنا على إنستغرام:*\n👉 ${igLink}\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza • Hamza Amirni*`,
+								`🛡️ *البوت في وضع المشرفين (Admin Mode)*\n━━━━━━━━━━━━━━━━━━━━━\nعذراً! البوت حالياً في وضع المشرفين فقط.\n\n📩 *للتواصل المباشر مع المطور (حمزة اعمرني):*\nأرسل رسالتك مباشرة عبر الأمر:\n← *.msgtodev* رسالتك هنا\n\n📢 *انضم لقناتنا على واتساب لتعرف آخر الأخبار:*\n🔗 ${channelLink}\n\n📸 *تابعنا على إنستغرام:*\n👉 ${igLink}\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza • Hamza Amirni*`,
 
-								`🛡️ *البوت فـ وضع الأدمينات (Admin Mode)*\n━━━━━━━━━━━━━━━━━━━━━\nسمح لينا! البوت دابا خدام غير للأدمينات ديالو.\n\n📢 *دخل الشانيل ديالنا فـ واتساب باش تعرف شنو الوضع:*\n🔗 ${channelLink}\n\n📸 *فولوو علينا فـ انستغرام:*\n👉 ${igLink}\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza • Hamza Amirni*`
+								`🛡️ *البوت فـ وضع الأدمينات (Admin Mode)*\n━━━━━━━━━━━━━━━━━━━━━\nسمح لينا! البوت دابا خدام غير للأدمينات ديالو.\n\n📩 *تقدر تواصل معايا مباشرة من هنا:*\nصيفط رسالتك بهاد الأمر:\n← *.msgtodev* كتب رسالتك هنا\n\n📢 *دخل الشانيل ديالنا فـ واتساب باش تعرف شنو الوضع:*\n🔗 ${channelLink}\n\n📸 *فولوو علينا فـ انستغرام:*\n👉 ${igLink}\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza • Hamza Amirni*`
 							);
 						} else {
 							modeNotice = t(
-								`🔒 *Bot is currently restricted!*\n━━━━━━━━━━━━━━━━━━━━━\n👑 *Contact Owner (Hamza Amirni):*\n💬 *WhatsApp:* https://wa.me/${ownerNum}\n📸 *Instagram:* ${igLink}\n👤 *Facebook:* ${fbLink}\n\n✉️ *Or send a direct message using:*\n← .msgtodev your message here\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza*`,
+								`🔒 *Bot is currently restricted!*\n━━━━━━━━━━━━━━━━━━━━━\n👑 *Contact Owner (Hamza Amirni):*\n💬 *WhatsApp:* https://wa.me/${ownerNum}\n📸 *Instagram:* ${igLink}\n\n✉️ *Or send a direct message using:*\n← *.msgtodev* your message here\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza*`,
 
-								`🔒 *البوت محظور مؤقتاً بهذه المحادثة!*\n━━━━━━━━━━━━━━━━━━━━━\n👑 *للتواصل مع المالك (Hamza Amirni):*\n💬 *واتساب:* https://wa.me/${ownerNum}\n📸 *إنستغرام:* ${igLink}\n👤 *فيسبوك:* ${fbLink}\n\n✉️ *أو أرسل رسالة عبر:* \n← .msgtodev رسالتك هنا\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza*`,
+								`🔒 *البوت محظور مؤقتاً بهذه المحادثة!*\n━━━━━━━━━━━━━━━━━━━━━\n👑 *للتواصل مع المالك (Hamza Amirni):*\n💬 *واتساب:* https://wa.me/${ownerNum}\n📸 *إنستغرام:* ${igLink}\n\n✉️ *أو أرسل رسالة مباشرة عبر:* \n← *.msgtodev* رسالتك هنا\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza*`,
 
-								`🔒 *البوت محدود دابا فهاد المحادثة!*\n━━━━━━━━━━━━━━━━━━━━━\n👑 *لتواصل مع الأونر (Hamza Amirni):*\n💬 *WhatsApp:* https://wa.me/${ownerNum}\n📸 *Instagram:* ${igLink}\n👤 *Facebook:* ${fbLink}\n\n✉️ *ولا صيفط ليه ميساج بأمر:*\n← .msgtodev كتبت الرسالة ديالك هنا\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza*`
+								`🔒 *البوت محدود دابا فهاد المحادثة!*\n━━━━━━━━━━━━━━━━━━━━━\n👑 *لتواصل مع الأونر (Hamza Amirni):*\n💬 *WhatsApp:* https://wa.me/${ownerNum}\n📸 *Instagram:* ${igLink}\n\n✉️ *ولا صيفط ليه ميساج مباشرة بأمر:*\n← *.msgtodev* كتب الرسالة ديالك هنا\n━━━━━━━━━━━━━━━━━━━━━\n⚡ *bot amirni hamza*`
 							);
 						}
 
