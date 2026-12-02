@@ -1,4 +1,4 @@
-import { getSmartAIReply } from '../lib/gemini.js';
+import { getSmartAIReply, askGeminiVision } from '../lib/gemini.js';
 import { default as ocrSpace } from 'axios';
 
 const LEVELS = {
@@ -25,37 +25,20 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 
 	let inputText = text || '';
 	let fromImage = false;
+	let imgBuffer = null;
 
 	// Check if user quoted or sent an image containing text/lesson
 	if (mime && mime.startsWith('image')) {
 		await m.react('📷');
-		await m.reply('🔍 *جاري قراءة محتوى الدرس من الصورة واستخراج النص...*');
+		await m.reply('🔍 *جاري قراءة محتوى الدرس من الصورة واستخراج النص وتلخيصه...*');
 		try {
-			const buf = await quoted.download();
-			if (buf && buf.length > 500) {
-				const fd = new (await import('form-data')).default();
-				fd.append('base64Image', 'data:image/jpeg;base64,' + buf.toString('base64'));
-				fd.append('language', 'ara');
-				fd.append('isOverlayRequired', 'false');
-
-				const ocrRes = await ocrSpace.post('https://api.ocr.space/parse/image', fd, {
-					headers: { ...fd.getHeaders(), apikey: 'helloworld' },
-					timeout: 20000
-				});
-				const parsed = ocrRes.data?.ParsedResults?.[0]?.ParsedText;
-				if (parsed && parsed.trim().length > 10) {
-					inputText = (text ? text + '\n\n' : '') + parsed.trim();
-					fromImage = true;
-				}
-			}
-		} catch (err) {
-			console.log('[resume] OCR failed, falling back to prompt title:', err.message);
-		}
+			imgBuffer = await quoted.download();
+		} catch (_) {}
 	} else if (!inputText && m.quoted?.text) {
 		inputText = m.quoted.text;
 	}
 
-	if (!inputText) {
+	if (!inputText && !imgBuffer) {
 		return m.reply(
 			`📚 *مساعد تلخيص الدروس لجميع المستويات (.resume)*\n` +
 			`━━━━━━━━━━━━━━━━━━━━\n` +
@@ -89,10 +72,40 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 		`5. نصائح وتوجيهات ذهبية للتفوق والإجابة في الفروض والامتحانات.\n` +
 		`اكتب باللغة العربية الواضحة والفصيحة والمبسطة، مع المصطلحات العلمية بالفرنسية بين قوسين إذا كانت مادة علمية.`;
 
-	const userPrompt = `يرجى تقديم ملخص شامل ومركز ومتقن للدرس التالي:\n\n${inputText}`;
-
 	try {
-		const reply = await getSmartAIReply(userPrompt, { systemPrompt });
+		let reply = null;
+
+		if (imgBuffer && imgBuffer.length > 500) {
+			const visionPrompt = `اقرأ الدرس أو الملاحظات المكتوبة في هذه الصورة ولخّصها بشكل منظم وشامل ومناسب للمستوى المطلوب.${inputText ? `\nملاحظات المستخدم: ${inputText}` : ''}`;
+			reply = await askGeminiVision(imgBuffer, mime, visionPrompt, systemPrompt).catch(() => null);
+			if (reply) {
+				fromImage = true;
+			} else {
+				// Fallback to OCR.space if Gemini Vision fails
+				try {
+					const fd = new (await import('form-data')).default();
+					fd.append('base64Image', 'data:image/jpeg;base64,' + imgBuffer.toString('base64'));
+					fd.append('language', 'ara');
+					fd.append('isOverlayRequired', 'false');
+					const ocrRes = await ocrSpace.post('https://api.ocr.space/parse/image', fd, {
+						headers: { ...fd.getHeaders(), apikey: 'helloworld' },
+						timeout: 20000
+					});
+					const parsed = ocrRes.data?.ParsedResults?.[0]?.ParsedText;
+					if (parsed && parsed.trim().length > 10) {
+						inputText = (inputText ? inputText + '\n\n' : '') + parsed.trim();
+						fromImage = true;
+					}
+				} catch (_) {}
+			}
+		}
+
+		if (!reply && inputText) {
+			const userPrompt = `يرجى تقديم ملخص شامل ومركز ومتقن للدرس التالي:\n\n${inputText}`;
+			reply = await getSmartAIReply(userPrompt, { systemPrompt });
+		}
+		if (!reply) throw new Error('تعذر توليد الملخص حالياً');
+
 		await m.react('✅');
 
 		const header =

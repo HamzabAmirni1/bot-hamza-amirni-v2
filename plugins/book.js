@@ -44,7 +44,7 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 			`━━━━━━━━━━━━━━━━━━━━\n` +
 			reply +
 			`\n━━━━━━━━━━━━━━━━━━━━\n` +
-			`💡 *للتحميل المباشر للكتاب PDF:* اكتب \`.kitab ${query}\`\n` +
+			`💡 *للتحميل المباشر للكتاب PDF:* اكتب \`.bookpdf ${query}\` أو \`.kitab ${query}\`\n` +
 			`⚡ *bot amirni hamza • خير جليس في الزمان كتاب*`;
 
 		return m.reply(fullReply);

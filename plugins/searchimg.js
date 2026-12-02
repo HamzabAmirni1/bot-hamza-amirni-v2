@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { getSmartAIReply } from '../lib/gemini.js';
+import { getSmartAIReply, askGeminiVision } from '../lib/gemini.js';
 
 // Free high-speed image uploaders for reverse lookup
 async function uploadToSavedly(buffer, ext = 'jpg') {
@@ -90,11 +90,14 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 		? `https://www.bing.com/images/searchbyimage?cbir=sbi&imgurl=${encodeURIComponent(publicUrl)}`
 		: `https://www.bing.com/visualsearch`;
 
-	// 3. AI analysis of the image topic
+	// 3. Real AI Vision analysis of the image content
 	let aiAnalysis = '';
 	try {
-		const aiPrompt = `قم بتحليل ما تحتويه هذه الصورة واذكر أهم الكلمات المفتاحية للبحث عنها: ${text || 'أعطني ملخص لما يظهر في الصورة وأين يمكن العثور عليها'}`;
-		aiAnalysis = await getSmartAIReply(aiPrompt);
+		const aiPrompt = `قم بتحليل ما يظهر في هذه الصورة بدقة (أشخاص، منتج، مكان، نص، أو شعار) واذكر أهم الكلمات المفتاحية للبحث عنها${text ? `: ${text}` : ''}.`;
+		aiAnalysis = await askGeminiVision(imgBuffer, mime, aiPrompt).catch(async () => {
+			if (publicUrl) return await getSmartAIReply(`${aiPrompt} (${publicUrl})`).catch(() => '');
+			return '';
+		});
 	} catch (_) {}
 
 	const caption =

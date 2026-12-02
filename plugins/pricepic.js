@@ -1,4 +1,4 @@
-import { getSmartAIReply } from '../lib/gemini.js';
+import { getSmartAIReply, askGeminiVision } from '../lib/gemini.js';
 import axios from 'axios';
 
 async function uploadToTmp(buffer) {
@@ -23,14 +23,15 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 
 	let itemQuery = text || '';
 	let uploadedUrl = null;
+	let imgBuf = null;
 
 	if (mime && mime.startsWith('image')) {
 		await m.react('🔍');
 		await m.reply('📸 *جاري فحص صورة المنتج وتحديد الموديل ومقارنة الأسعار في المغرب والعالم...*');
 		try {
-			const buf = await quoted.download();
-			if (buf) {
-				uploadedUrl = await uploadToTmp(buf);
+			imgBuf = await quoted.download();
+			if (imgBuf) {
+				uploadedUrl = await uploadToTmp(imgBuf);
 			}
 		} catch (_) {}
 	} else if (!itemQuery && m.quoted?.text) {
@@ -72,7 +73,17 @@ const handler = async (m, { conn, text, usedPrefix, command }) => {
 		: `بناءً على هذا المنتج المرفوع في الرابط (${uploadedUrl || 'صورة منتج تجاري معروض'}), ما هو اسمه، مواصفاته، وثمنه التقديري جديد ومستعمل بالدرهم المغربي؟`;
 
 	try {
-		const reply = await getSmartAIReply(userPrompt, { systemPrompt });
+		let reply = null;
+		if (imgBuf && imgBuf.length > 500) {
+			const visionPrompt = itemQuery
+				? `تعرّف على المنتج الظاهر في هذه الصورة مع الأخذ بعين الاعتبار الوصف التالي "${itemQuery}"، وقدّم تقرير تسعير مفصل في السوق المغربي والعالمي.`
+				: `تعرّف بدقة على المنتج الظاهر في هذه الصورة (الاسم، الماركة، الموديل، المواصفات) وقدّم سعره التقديري في المغرب (جديد ومستعمل بالدرهم) والسعر العالمي وأين يباع.`;
+			reply = await askGeminiVision(imgBuf, mime, visionPrompt, systemPrompt).catch(() => null);
+		}
+		if (!reply) {
+			reply = await getSmartAIReply(userPrompt, { systemPrompt });
+		}
+		if (!reply) throw new Error('الخدمة مشغولة حالياً');
 		await m.react('✅');
 
 		const lensLink = uploadedUrl
