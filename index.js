@@ -2320,7 +2320,7 @@ async function flushLeaderboardToSupabase() {
     leaderboardDirty = true;
   }
 }
-setInterval(flushLeaderboardToSupabase, 45000);
+setInterval(flushLeaderboardToSupabase, 120000);
 
 function getActiveWorker(phone) {
   if (phone) {
@@ -3058,13 +3058,13 @@ function startAntiCrashWatchdog() {
         // Do NOT call startBotWorker here! w.on('exit') will cleanly handle the single restart without race conditions.
       }
     }
-  }, 30 * 1000);
+  }, 60 * 1000);
 
   // ── 2. Missing & Dropped Bots Resurrector (Every 5 minutes) — reduced poll frequency to save CPU
   setInterval(async () => {
     try {
       const res = await fetch(
-        `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?select=phone_number,status,session_data&status=eq.connected&limit=30`,
+        `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?select=phone_number,status&status=eq.connected&limit=30`,
         { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } }
       );
       if (!res.ok) return;
@@ -3081,9 +3081,16 @@ function startAntiCrashWatchdog() {
           console.log(`🛡️ [Watchdog] Detected offline / missing connected bot +${cleanP}. Auto-resurrecting...`);
           // Ensure session file exists on disk BEFORE spawning worker!
           const targetDb = getBotDbPath(cleanP);
-          if (!existsSync(targetDb) && r.session_data) {
+          if (!existsSync(targetDb)) {
             try {
-              const buffer = Buffer.from(r.session_data, 'base64');
+              const sRes = await fetch(
+                `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${encodeURIComponent(r.phone_number)}&select=session_data&limit=1`,
+                { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } }
+              );
+              const sRows = sRes.ok ? await sRes.json() : [];
+              const sB64 = sRows?.[0]?.session_data;
+              if (!sB64) continue;
+              const buffer = Buffer.from(sB64, 'base64');
               if (buffer.length > 1000) {
                 mkdirSync(getBotSessionDir(cleanP), { recursive: true });
                 writeFileSync(targetDb, buffer);
@@ -3116,13 +3123,13 @@ function startAntiCrashWatchdog() {
         }
       }
 
-      // Proactive RAM check & Garbage Collection (keeps container around 40-60% RAM)
+      // Proactive RAM check & Garbage Collection only when heap > 85MB
       const mem = process.memoryUsage();
-      if (typeof global.gc === 'function') {
+      if (mem.heapUsed > 85 * 1024 * 1024 && typeof global.gc === 'function') {
         global.gc();
       }
     } catch (_) {}
-  }, 60 * 1000);
+  }, 3 * 60 * 1000);
 
   // ── 4. Cloud Self-Ping Keep-Alive (Every 4 minutes) ──
   setInterval(() => {
@@ -3134,7 +3141,7 @@ function startAntiCrashWatchdog() {
 
 function startServerHeartbeat() {
   pingServerHeartbeat();
-  setInterval(pingServerHeartbeat, 25000);
+  setInterval(pingServerHeartbeat, 45000);
 }
 
 async function init() {

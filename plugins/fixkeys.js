@@ -179,7 +179,7 @@ function bindConn(conn) {
 }
 bindConn(globalThis.conn)
 if (!globalThis.__fixkeysBindTimer) {
-    globalThis.__fixkeysBindTimer = setInterval(() => bindConn(globalThis.conn), 4000)
+    globalThis.__fixkeysBindTimer = setInterval(() => bindConn(globalThis.conn), 30000)
 }
 
 // ---------------------------------------------------------------------------
@@ -293,7 +293,7 @@ globalThis.__fixkeysChurnScan = churnScan
 if (globalThis.__fixkeysChurnVersion !== 9) {
     try { if (globalThis.__fixkeysChurnTimer) clearInterval(globalThis.__fixkeysChurnTimer) } catch {}
     globalThis.__fixkeysChurnVersion = 9
-    globalThis.__fixkeysChurnTimer = setInterval(() => { if (globalThis.__fixkeysChurnScan) globalThis.__fixkeysChurnScan() }, 20000)
+    globalThis.__fixkeysChurnTimer = setInterval(() => { if (globalThis.__fixkeysChurnScan) globalThis.__fixkeysChurnScan() }, 60000)
 }
 
 // ---------------------------------------------------------------------------

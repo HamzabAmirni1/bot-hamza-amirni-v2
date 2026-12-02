@@ -234,7 +234,7 @@ async function tick(force = false) {
 }
 
 if (!global.__amirniWeatherTimer) {
-    global.__amirniWeatherTimer = setInterval(() => { tick().catch(() => {}) }, 60000)
+    global.__amirniWeatherTimer = setInterval(() => { tick().catch(() => {}) }, 300000)
 }
 
 let handler = async (m, { conn, text, args, usedPrefix, command, isOwner }) => {

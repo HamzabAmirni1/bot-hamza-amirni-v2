@@ -202,7 +202,7 @@ if (!global.__autoOnlineHeartbeatSet) {
 				}
 			}
 		} catch (_) {}
-	}, 20000);
+	}, 120000);
 }
 
 // In-memory cache to de-duplicate double triggers (e.g. template button click + text reply fallback)
@@ -741,19 +741,23 @@ export async function handler(chatUpdate) {
 			}
 		}
 
-		console.log(`📩 [Handler Msg] From: ${m.sender} | Chat: ${m.chat} | Text: "${m.text || ''}"`);
+		const isNoiseMsg = m.chat?.endsWith('@newsletter') || m.mtype === 'reactionMessage' || (m.isGroup && (!m.text || !/^[.!#/\\]/.test(m.text.trim())));
+		if (!isNoiseMsg) {
+			console.log(`📩 [Handler Msg] From: ${m.sender} | Chat: ${m.chat} | Text: "${(m.text || '').slice(0, 120)}"`);
+		}
 
-		// Keep bot presence online on message activity (Always Online)
+		// Keep bot presence online on message activity (throttled to once per 45s to save CPU/WebSocket)
 		const isAutoOnline = global.AUTO_ONLINE !== undefined ? global.AUTO_ONLINE : true;
-		// Always keep global.conn updated to THIS worker's conn so the heartbeat interval also works
 		global.conn = this;
-		if (isAutoOnline && typeof this.sendPresenceUpdate === 'function') {
+		const _nowPresence = Date.now();
+		if (isAutoOnline && typeof this.sendPresenceUpdate === 'function' && (_nowPresence - (global.__lastPresenceSent || 0) > 45000)) {
+			global.__lastPresenceSent = _nowPresence;
 			this.sendPresenceUpdate('available').catch(() => {});
 		}
 
-		// Auto Read incoming message (Mark as Read / Blue tick / Vu)
+		// Auto Read incoming message (skip newsletter/reactions to reduce socket/CPU churn)
 		const isAutoRead = global.AUTO_READ !== undefined ? global.AUTO_READ : true;
-		if (isAutoRead && m?.key && typeof this.readMessages === 'function') {
+		if (isAutoRead && m?.key && !m.chat?.endsWith('@newsletter') && m.mtype !== 'reactionMessage' && typeof this.readMessages === 'function') {
 			this.readMessages([m.key]).catch(() => {});
 		}
 
@@ -1598,14 +1602,12 @@ export async function handler(chatUpdate) {
 			}
 		}
 
-		try {
-			await (await import(`./lib/print.js`)).default(m, this);
-		} catch (e) {
-			console.log(m, m.quoted, e);
-		}
-		const isAutoReadOn = global.AUTO_READ !== undefined ? global.AUTO_READ : true;
-		if (isAutoReadOn || global.db?.data?.settings?.[this.user?.jid || conn.user?.jid || '']?.autoread) {
-			await conn.readMessages([m.key]).catch(() => {});
+		if (m.plugin || !m.isGroup) {
+			try {
+				await (await import(`./lib/print.js`)).default(m, this);
+			} catch (e) {
+				console.log(m, m.quoted, e);
+			}
 		}
 	}
 }
@@ -2099,9 +2101,11 @@ _bot amirni hamza • حمزة اعمرني_`;
 }
 
 
-let file = global.__filename(import.meta.url, true);
-watchFile(file, async () => {
-	unwatchFile(file);
-	console.log(chalk.redBright("Update 'handler.js'"));
-	if (global.reloadHandler) console.log(await global.reloadHandler());
-});
+if (!process.env.PORT && !process.env.KOYEB_SERVICE_NAME) {
+	let file = global.__filename(import.meta.url, true);
+	watchFile(file, async () => {
+		unwatchFile(file);
+		console.log(chalk.redBright("Update 'handler.js'"));
+		if (global.reloadHandler) console.log(await global.reloadHandler());
+	});
+}
