@@ -300,8 +300,8 @@ const handler = async (m, { conn, usedPrefix: _p, command, isOwner, args }) => {
       // Sticker & Media Tools
       'sticker': 'تحويل الصور والفيديوهات إلى ملصق',
       's': 'تحويل الصور والفيديوهات إلى ملصق',
-      'stickersawt': 'تحويل الفيديو إلى ستيكر متحرك + الصوت ديالو',
-      'sswt': 'تحويل الفيديو إلى ستيكر متحرك + الصوت ديالو',
+      'stickersawt': 'صنع ستيكر واتساب رسمي بالصوت (من فيديو أو صورة+أوديو)',
+      'sswt': 'صنع ستيكر واتساب رسمي بالصوت (من فيديو أو صورة+أوديو)',
       'svid': 'تحويل الفيديو إلى ستيكر دائري بالصوت (PTV)',
       'ptv': 'تحويل الفيديو إلى ستيكر دائري بالصوت (PTV)',
       'toimg': 'تحويل الملصق إلى صورة عادية',
@@ -859,8 +859,8 @@ const handler = async (m, { conn, usedPrefix: _p, command, isOwner, args }) => {
       // Sticker & Media Tools
       'sticker': 'تحويل الصور والمقاطع إلى ملصقات',
       's': 'تحويل الصور والمقاطع إلى ملصقات',
-      'stickersawt': 'تحويل الفيديو إلى ملصق متحرك + مقطع صوتي',
-      'sswt': 'تحويل الفيديو إلى ملصق متحرك + مقطع صوتي',
+      'stickersawt': 'إنشاء ملصق واتساب رسمي بالصوت (فيديو أو صورة+صوت)',
+      'sswt': 'إنشاء ملصق واتساب رسمي بالصوت (فيديو أو صورة+صوت)',
       'svid': 'تحويل الفيديو إلى فيديو دائري بالصوت (PTV)',
       'ptv': 'تحويل الفيديو إلى فيديو دائري بالصوت (PTV)',
       'toimg': 'تحويل الملصق إلى صورة قابلة للحفظ',
@@ -1268,8 +1268,8 @@ const handler = async (m, { conn, usedPrefix: _p, command, isOwner, args }) => {
       // Sticker & Media Tools
       'sticker': 'Create sticker from image or short video',
       's': 'Create sticker from image or short video',
-      'stickersawt': 'Convert video to animated sticker + voice note',
-      'sswt': 'Convert video to animated sticker + voice note',
+      'stickersawt': 'Create native WhatsApp sound sticker (video or image+audio)',
+      'sswt': 'Create native WhatsApp sound sticker (video or image+audio)',
       'svid': 'Convert video to circular PTV video note with sound',
       'ptv': 'Convert video to circular PTV video note with sound',
       'toimg': 'Convert WhatsApp sticker back to image',

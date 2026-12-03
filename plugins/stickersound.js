@@ -1,18 +1,24 @@
 /**
- * plugins/stickersound.js — Convert Video into Sticker + Sound (PTT) or Round Video Note (PTV)
- * Note: WhatsApp's native WebP sticker format does not allow embedded audio tracks,
- * so `.stickersawt` / `.sswt` sends the animated sticker paired with its voice note,
- * while `.ptv` / `.svid` sends a circular video note that plays with sound inside chat.
+ * plugins/stickersound.js — Create native WhatsApp Audio Stickers (Stickers with Sound)
+ * Uses WAProto audioStickerMessage (field 134 -> FutureProofMessage -> stickerMessage + audioMessage)
+ * Supports:
+ *   1. Video -> Animated 512x512 WebP Sticker + embedded Opus Audio (max 10s)
+ *   2. Image / Sticker + Audio / Voice Note (quoted + message) -> Native Audio Sticker
+ *   3. Bonus modes: `.ptv`/`.svid` (circular PTV video note) & `.stickerptt` (sticker + separate voice fallback)
  */
 import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
-import { writeExif } from '../lib/exif.js';
+import webp from 'node-webpmux';
+import { prepareWAMessageMedia } from 'baileys';
+import { ensureAudioStickerProtoPatched } from '../lib/audioStickerProto.js';
+
+ensureAudioStickerProtoPatched();
 
 const execFileAsync = promisify(execFile);
-const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB safety cap for Koyeb worker RAM
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB safety cap for Koyeb worker RAM
 
 async function cleanupFiles(paths = []) {
 	for (const p of paths) {
@@ -21,22 +27,92 @@ async function cleanupFiles(paths = []) {
 	}
 }
 
-async function extractVoiceNoteOgg(inputPath, outputPath) {
+async function addStickerExif(webpBuffer, metadata = {}) {
+	const img = new webp.Image();
+	const json = {
+		'sticker-pack-id': metadata.packId || `amirni-sound-${Date.now()}`,
+		'sticker-pack-name': metadata.packName || global.stickpack || 'bot amirni hamza',
+		'sticker-pack-publisher': metadata.packPublish || global.stickauth || 'Hamza Amirni',
+		emojis: metadata.emojis || ['🔊', '🎵', '😎'],
+		'is-avatar-sticker': 0
+	};
+	const exifAttr = Buffer.from([
+		0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00,
+		0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x16, 0x00, 0x00, 0x00
+	]);
+	const jsonBuff = Buffer.from(JSON.stringify(json), 'utf-8');
+	const exif = Buffer.concat([exifAttr, jsonBuff]);
+	exif.writeUIntLE(jsonBuff.length, 14, 4);
+	await img.load(webpBuffer);
+	img.exif = exif;
+	return img.save(null);
+}
+
+async function probeAudioDurationSeconds(audioPath) {
+	try {
+		const { stdout } = await execFileAsync(
+			'ffprobe',
+			['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', audioPath],
+			{ timeout: 10000 }
+		);
+		const sec = Math.round(parseFloat(String(stdout).trim()));
+		if (Number.isFinite(sec) && sec > 0) return Math.min(sec, 10);
+	} catch (_) {}
+	return 5;
+}
+
+async function buildWebpSticker(inputPath, outputPath, isVideo, metadata) {
+	const args = isVideo
+		? [
+			'-y',
+			'-i', inputPath,
+			'-t', '5',
+			'-vf', "scale='min(512,iw)':'min(512,ih)':force_original_aspect_ratio=decrease,fps=15,pad=512:512:-1:-1:color=white@0.0",
+			'-vcodec', 'libwebp',
+			'-lossless', '0',
+			'-q:v', '55',
+			'-loop', '0',
+			'-preset', 'default',
+			'-an',
+			'-vsync', '0',
+			outputPath
+		]
+		: [
+			'-y',
+			'-i', inputPath,
+			'-vf', "scale='min(512,iw)':'min(512,ih)':force_original_aspect_ratio=decrease,pad=512:512:-1:-1:color=white@0.0",
+			'-vcodec', 'libwebp',
+			'-lossless', '0',
+			'-q:v', '80',
+			outputPath
+		];
+
+	await execFileAsync('ffmpeg', args, { timeout: 35000, maxBuffer: 1024 * 1024 });
+	const rawWebp = await fs.readFile(outputPath);
+	return addStickerExif(rawWebp, metadata);
+}
+
+async function extractStickerOpusAudio(inputPath, outputPath) {
 	await execFileAsync(
 		'ffmpeg',
 		[
 			'-y',
 			'-i', inputPath,
 			'-vn',
-			'-t', '30',
+			'-t', '10',
 			'-c:a', 'libopus',
-			'-b:a', '96k',
+			'-b:a', '64k',
+			'-ar', '48000',
+			'-ac', '1',
 			'-vbr', 'on',
 			outputPath
 		],
 		{ timeout: 30000, maxBuffer: 1024 * 1024 }
 	);
-	return fs.readFile(outputPath);
+	const audioBuf = await fs.readFile(outputPath);
+	const seconds = await probeAudioDurationSeconds(outputPath);
+	return { audioBuf, seconds };
 }
 
 async function convertToSquarePtvMp4(inputPath, outputPath) {
@@ -61,130 +137,227 @@ async function convertToSquarePtvMp4(inputPath, outputPath) {
 	return fs.readFile(outputPath);
 }
 
+function getMime(msgObj) {
+	if (!msgObj) return '';
+	return (msgObj.msg || msgObj).mimetype || msgObj.mediaType || '';
+}
+
+function parseExifText(text) {
+	const packName = global.stickpack || 'bot amirni hamza';
+	const packPublish = global.stickauth || 'Hamza Amirni';
+	if (!text || !text.trim()) return { packName, packPublish };
+	const [p1, p2] = text.split(/[,|\-+&]/);
+	return {
+		packName: (p1 || '').trim() || packName,
+		packPublish: (p2 || '').trim() || packPublish
+	};
+}
+
 let handler = async (m, { conn, text, command, usedPrefix }) => {
+	ensureAudioStickerProtoPatched();
+
 	const userLang = global.db?.data?.users?.[m.sender]?.language || 'darija';
 	const t = (en, ar, da) => (userLang === 'english' ? en : userLang === 'arabic' ? ar : da);
 
-	const q = m.quoted ? m.quoted : m;
-	const mime = (q.msg || q).mimetype || q.mediaType || '';
+	const selfMime = getMime(m);
+	const quotedMime = getMime(m.quoted);
 
-	if (!/video/i.test(mime)) {
+	const isPtvMode = /^(ptv|svid|vsticker|videosticker|circle)$/i.test(command);
+	const isLegacyPairMode = /^(stickerptt|stickervoice|svoice)$/i.test(command);
+
+	// Detect inputs: either single video OR (image/sticker + audio/voice) pair
+	let videoMsg = /video/i.test(selfMime) ? m : /video/i.test(quotedMime) ? m.quoted : null;
+	let visualMsg = null;
+	let audioSrcMsg = null;
+
+	if (!videoMsg) {
+		if (/image|webp/i.test(selfMime) && /audio/i.test(quotedMime)) {
+			visualMsg = m;
+			audioSrcMsg = m.quoted;
+		} else if (/audio/i.test(selfMime) && /image|webp/i.test(quotedMime)) {
+			visualMsg = m.quoted;
+			audioSrcMsg = m;
+		}
+	}
+
+	if (!videoMsg && !(visualMsg && audioSrcMsg)) {
 		return m.reply(t(
-			`🎬 *Video to Sticker with Sound*\n\n` +
-			`Reply to or send a video with one of these commands:\n` +
-			`• *${usedPrefix}sswt* / *${usedPrefix}stickersound* → Animated sticker + voice note (PTT)\n` +
-			`• *${usedPrefix}svid* / *${usedPrefix}ptv* → Round video note with sound\n\n` +
-			`💡 _You can also add pack name: ${usedPrefix + command} Pack|Author_`,
-			`🎬 *تحويل فيديو إلى ستيكر بالصوت*\n\n` +
-			`رد على أي فيديو أو أرسله مع أحد الأوامر:\n` +
-			`• *${usedPrefix}sswt* / *${usedPrefix}stickersound* ← ملصق متحرك + رسالة صوتية مرفقة\n` +
-			`• *${usedPrefix}svid* / *${usedPrefix}ptv* ← فيديو دائري يشتغل بالصوت داخل المحادثة\n\n` +
-			`💡 _يمكنك إضافة اسم الحزمة: ${usedPrefix + command} الاسم|المؤلف_`,
-			`🎬 *تحويل الفيديو إلى ستيكر بالصوت*\n\n` +
-			`صيفط فيديو ولا ريبوندي عليه بواحد من هاد الأوامر:\n` +
-			`• *${usedPrefix}sswt* ولا *${usedPrefix}stickersawt* ← كيعطيك ستيكر متحرك + أوديو الصوت ديالو تحته\n` +
-			`• *${usedPrefix}svid* ولا *${usedPrefix}ptv* ← فيديو داير بحال ستيكر كيخدم بالصوت فالشات\n\n` +
+			`🔊 *WhatsApp Sound Sticker Creator*\n\n` +
+			`Create native WhatsApp stickers that play sound when tapped:\n` +
+			`• Reply to or send a *video* with *${usedPrefix}sswt* (or *${usedPrefix}stickersawt*)\n` +
+			`• Or combine a *photo/sticker + voice/audio*: reply to an audio with a photo + *${usedPrefix}sswt* (or vice versa)\n\n` +
+			`📌 *Other modes:*\n` +
+			`• *${usedPrefix}ptv* / *${usedPrefix}svid* → Circular video note with sound\n` +
+			`• *${usedPrefix}stickerptt* → Sticker + separate voice note`,
+			`🔊 *صانع ملصقات واتساب بالصوت*\n\n` +
+			`أنشئ ستيكرات واتساب رسمية تشتغل بالصوت عند الضغط عليها:\n` +
+			`• أرسل أو رد على *فيديو* بالأمر *${usedPrefix}sswt* (أو *${usedPrefix}stickersawt*)\n` +
+			`• أو ادمج *صورة/ملصق + أوديو*: رد على مقطع صوتي بصورة مع كتابة *${usedPrefix}sswt* (أو العكس)\n\n` +
+			`📌 *أوضاع إضافية:*\n` +
+			`• *${usedPrefix}ptv* / *${usedPrefix}svid* ← فيديو دائري بالصوت\n` +
+			`• *${usedPrefix}stickerptt* ← ملصق + رسالة صوتية منفصلة`,
+			`🔊 *صانع ستيكرات واتساب بالصوت (الرسمية)*\n\n` +
+			`تقدر دير ستيكر كيخدم بالصوت ملي تبرك عليه فـ واتساب بجوج طرق:\n` +
+			`1️⃣ صيفط *فيديو* ولا ريبوندي عليه بـ *${usedPrefix}sswt* (أو *${usedPrefix}stickersawt*)\n` +
+			`2️⃣ ولا جمع *تصويرة/ستيكر + أوديو*: ريبوندي على أوديو بتصويرة وكتب *${usedPrefix}sswt* (ولا العكس!)\n\n` +
+			`📌 *خيارات أخرى:*\n` +
+			`• *${usedPrefix}ptv* ولا *${usedPrefix}svid* ← فيديو داير بالصوت فالشات\n` +
+			`• *${usedPrefix}stickerptt* ← ستيكر + أوديو تحت منو\n` +
 			`💡 _تقدر تزيد سمية الباك: ${usedPrefix + command} Hamza|Bot_`
 		));
 	}
 
-	const isPtvMode = /^(ptv|svid|vsticker|videosticker|circle)$/i.test(command);
-	const tmpPrefix = join(tmpdir(), `sswt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
-	const tmpIn = `${tmpPrefix}.mp4`;
-	const tmpOgg = `${tmpPrefix}.ogg`;
-	const tmpPtv = `${tmpPrefix}_ptv.mp4`;
+	if (isPtvMode && !videoMsg) {
+		return m.reply(t(
+			'❌ Please send or reply to a video for PTV mode.',
+			'❌ يرجى إرسال أو الرد على فيديو لوضع PTV.',
+			'❌ هاد الأمر خاص غير بالفيديو، صيفط فيديو ولا ريبوندي عليه.'
+		));
+	}
+
+	const tmpPrefix = join(tmpdir(), `astk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+	const tmpVisualIn = `${tmpPrefix}_vis.bin`;
+	const tmpAudioIn = `${tmpPrefix}_aud.bin`;
+	const tmpWebpOut = `${tmpPrefix}_out.webp`;
+	const tmpOggOut = `${tmpPrefix}_out.ogg`;
+	const tmpPtvOut = `${tmpPrefix}_ptv.mp4`;
 
 	if (m.react) await m.react('⏳').catch(() => {});
 
 	try {
-		const media = await q.download?.();
-		if (!Buffer.isBuffer(media) || media.length === 0) {
-			throw new Error(t('Failed to download video.', 'تعذر تحميل الفيديو.', 'ما قدرناش نحملو الفيديو.'));
-		}
-		if (media.length > MAX_VIDEO_BYTES) {
-			throw new Error(t(
-				'Video is too large (max 25 MB).',
-				'حجم الفيديو كبير جداً (الحد الأقصى 25 ميغابايت).',
-				'الفيديو كبير بزاف (الحد الأقصى 25 MB).'
-			));
-		}
-
-		await fs.writeFile(tmpIn, media);
-
-		// Mode 2: Round WhatsApp Video Note (PTV) with embedded sound
 		if (isPtvMode) {
-			const ptvBuffer = await convertToSquarePtvMp4(tmpIn, tmpPtv);
+			const media = await videoMsg.download?.();
+			if (!Buffer.isBuffer(media) || !media.length) throw new Error('Download failed.');
+			if (media.length > MAX_MEDIA_BYTES) throw new Error(t('Video > 25 MB.', 'الفيديو أكبر من 25 MB.', 'الفيديو كبير بزاف (الحد الأقصى 25 MB).'));
+			await fs.writeFile(tmpVisualIn, media);
+			const ptvBuffer = await convertToSquarePtvMp4(tmpVisualIn, tmpPtvOut);
+			await conn.sendMessage(m.chat, { video: ptvBuffer, mimetype: 'video/mp4', ptv: true }, { quoted: m });
+			if (m.react) await m.react('✅').catch(() => {});
+			return;
+		}
+
+		const exif = parseExifText(text);
+		let stickerBuffer;
+		let isAnimatedSticker = false;
+		let audioInputPath = tmpVisualIn;
+
+		if (videoMsg) {
+			const media = await videoMsg.download?.();
+			if (!Buffer.isBuffer(media) || !media.length) {
+				throw new Error(t('Failed to download video.', 'فشل تحميل الفيديو.', 'ما قدرناش نحملو الفيديو.'));
+			}
+			if (media.length > MAX_MEDIA_BYTES) {
+				throw new Error(t('Video exceeds 25 MB.', 'حجم الفيديو يتجاوز 25 MB.', 'الفيديو كبير بزاف (الحد الأقصى 25 MB).'));
+			}
+			await fs.writeFile(tmpVisualIn, media);
+			isAnimatedSticker = true;
+			stickerBuffer = await buildWebpSticker(tmpVisualIn, tmpWebpOut, true, exif);
+		} else {
+			const visBuf = await visualMsg.download?.();
+			const audBuf = await audioSrcMsg.download?.();
+			if (!Buffer.isBuffer(visBuf) || !visBuf.length || !Buffer.isBuffer(audBuf) || !audBuf.length) {
+				throw new Error(t('Failed to download image or audio.', 'فشل تحميل الصورة أو الصوت.', 'ما قدرناش نحملو الصورة ولا الأوديو.'));
+			}
+			if (visBuf.length > MAX_MEDIA_BYTES || audBuf.length > MAX_MEDIA_BYTES) {
+				throw new Error(t('File exceeds 25 MB.', 'الملف يتجاوز 25 MB.', 'الملف كبير بزاف (الحد الأقصى 25 MB).'));
+			}
+			const visMime = getMime(visualMsg);
+			const isWebpInput = /webp/i.test(visMime);
+			if (isWebpInput) {
+				isAnimatedSticker = Boolean((visualMsg.msg || visualMsg).isAnimated);
+				stickerBuffer = await addStickerExif(visBuf, exif);
+			} else {
+				await fs.writeFile(tmpVisualIn, visBuf);
+				stickerBuffer = await buildWebpSticker(tmpVisualIn, tmpWebpOut, false, exif);
+			}
+			await fs.writeFile(tmpAudioIn, audBuf);
+			audioInputPath = tmpAudioIn;
+		}
+
+		let audioData;
+		try {
+			audioData = await extractStickerOpusAudio(audioInputPath, tmpOggOut);
+		} catch (_) {
+			// Video has no audio stream — send silent sticker with clear message
+			await conn.sendMessage(m.chat, { sticker: stickerBuffer }, { quoted: m });
+			await m.reply(t(
+				'ℹ️ This video has no audio track, so a silent sticker was created.',
+				'ℹ️ هذا الفيديو لا يحتوي على صوت، تم إرسال ستيكر عادي.',
+				'ℹ️ هاد الفيديو مافيهش الصوت أصلاً، صيفطت ليك غير الستيكر عادي.'
+			));
+			if (m.react) await m.react('✅').catch(() => {});
+			return;
+		}
+
+		if (isLegacyPairMode) {
+			const sentStk = await conn.sendMessage(m.chat, { sticker: stickerBuffer }, { quoted: m });
 			await conn.sendMessage(
 				m.chat,
-				{
-					video: ptvBuffer,
-					mimetype: 'video/mp4',
-					ptv: true
-				},
-				{ quoted: m }
+				{ audio: audioData.audioBuf, mimetype: 'audio/ogg; codecs=opus', ptt: true },
+				{ quoted: sentStk || m }
 			);
 			if (m.react) await m.react('✅').catch(() => {});
 			return;
 		}
 
-		// Mode 1: Animated WebP Sticker + Extracted Voice Note (PTT)
-		let exif = {
-			packName: global.stickpack || 'bot amirni hamza',
-			packPublish: global.stickauth || 'Hamza Amirni'
-		};
-		if (text && text.trim()) {
-			const [packname, author] = text.split(/[,|\-+&]/);
-			exif = {
-				packName: (packname || '').trim() || exif.packName,
-				packPublish: (author || '').trim() || exif.packPublish
-			};
-		}
-
-		const stickerBuffer = await writeExif({ mimetype: 'video/mp4', data: media }, exif);
-		const sentStickerMsg = await conn.sendMessage(m.chat, { sticker: stickerBuffer }, { quoted: m });
-
-		let audioBuffer = null;
-		let audioFailed = false;
-		try {
-			audioBuffer = await extractVoiceNoteOgg(tmpIn, tmpOgg);
-		} catch (_) {
-			audioFailed = true;
-		}
-
-		if (audioBuffer && audioBuffer.length > 0) {
-			await conn.sendMessage(
-				m.chat,
+		// Native WhatsApp Audio Sticker (audioStickerMessage = field 134)
+		const [{ audioMessage }, { stickerMessage }] = await Promise.all([
+			prepareWAMessageMedia(
 				{
-					audio: audioBuffer,
+					audio: audioData.audioBuf,
 					mimetype: 'audio/ogg; codecs=opus',
-					ptt: true
+					ptt: false,
+					seconds: audioData.seconds
 				},
-				{ quoted: sentStickerMsg || m }
-			);
-		} else if (audioFailed) {
-			await m.reply(t(
-				'✅ Sticker sent! (This video has no audio track to extract.)',
-				'✅ تم إرسال الملصق! (هذا الفيديو لا يحتوي على صوت.)',
-				'✅ ها هو الستيكر! (هاد الفيديو مافيهش الصوت باش يتخرج.)'
-			));
-		}
+				{ upload: conn.waUploadToServer }
+			),
+			prepareWAMessageMedia(
+				{
+					sticker: stickerBuffer,
+					isAnimated: isAnimatedSticker,
+					width: 512,
+					height: 512
+				},
+				{ upload: conn.waUploadToServer }
+			)
+		]);
+
+		const audioStickerPayload = {
+			audioStickerMessage: {
+				message: {
+					stickerMessage: {
+						...stickerMessage,
+						stickerSentTs: stickerMessage.stickerSentTs || Date.now(),
+						isAnimated: isAnimatedSticker,
+						width: 512,
+						height: 512,
+						stickerAudioFlag: 0,
+						audioMessage
+					}
+				}
+			}
+		};
+
+		await conn.relayMessage(m.chat, audioStickerPayload, {
+			additionalAttributes: { type: 'media', mediatype: 'sticker' }
+		});
 
 		if (m.react) await m.react('✅').catch(() => {});
 	} catch (e) {
 		if (m.react) await m.react('❌').catch(() => {});
 		return m.reply(t(
-			`❌ Conversion failed: ${e?.message || e}`,
-			`❌ فشل التحويل: ${e?.message || e}`,
-			`❌ وقع مشكل فالتحويل: ${e?.message || e}`
+			`❌ Failed to create sound sticker: ${e?.message || e}`,
+			`❌ فشل إنشاء الملصق الصوتي: ${e?.message || e}`,
+			`❌ وقع مشكل فصنع الستيكر بالصوت: ${e?.message || e}`
 		));
 	} finally {
-		await cleanupFiles([tmpIn, tmpOgg, tmpPtv]);
+		await cleanupFiles([tmpVisualIn, tmpAudioIn, tmpWebpOut, tmpOggOut, tmpPtvOut]);
 	}
 };
 
-handler.help = ['stickersawt', 'sswt', 'svid', 'ptv'];
+handler.help = ['sswt', 'stickersawt', 'svid', 'ptv', 'stickerptt'];
 handler.tags = ['sticker'];
-handler.command = /^(stickersound|stickersawt|stikersawt|stikerswt|sswt|svoice|svid|vsticker|videosticker|ptv|circle)$/i;
+handler.command = /^(stickersound|stickersawt|stikersawt|stikerswt|audiosticker|sswt|stickerptt|stickervoice|svoice|svid|vsticker|videosticker|ptv|circle)$/i;
 handler.limit = false;
 
 export default handler;
