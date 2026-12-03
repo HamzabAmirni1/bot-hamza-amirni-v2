@@ -1,8 +1,8 @@
 FROM node:20-slim
 
-# Install ffmpeg, imagemagick, git, python3, pip and yt-dlp for media processing
+# Install ffmpeg, imagemagick, poppler-utils (pdftoppm), git, python3, pip and yt-dlp
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg imagemagick git python3 python3-pip curl \
+    ffmpeg imagemagick poppler-utils git python3 python3-pip curl \
     && pip3 install -q --break-system-packages yt-dlp \
     && rm -rf /var/lib/apt/lists/*
 

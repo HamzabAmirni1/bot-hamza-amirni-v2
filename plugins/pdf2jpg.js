@@ -1,249 +1,183 @@
-import axios from 'axios';
-import FormData from 'form-data';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
+import axios from 'axios';
+import FormData from 'form-data';
 
+const execFileAsync = promisify(execFile);
 const BASE = 'https://api.ilovepdf.com';
+const MAX_PAGES_PER_RUN = 12;
+
+function parsePageRange(text) {
+	const m = String(text || '').match(/(\d+)\s*[-:]\s*(\d+)/);
+	if (m) {
+		const start = Math.max(1, parseInt(m[1], 10));
+		const end = Math.min(start + MAX_PAGES_PER_RUN - 1, Math.max(start, parseInt(m[2], 10)));
+		return { first: start, last: end };
+	}
+	const single = String(text || '').match(/^\s*(\d+)\s*$/);
+	if (single) {
+		const p = Math.max(1, parseInt(single[1], 10));
+		return { first: p, last: p };
+	}
+	return { first: 1, last: MAX_PAGES_PER_RUN };
+}
+
+async function convertWithPdftoppm(pdfPath, outPrefix, first, last) {
+	await execFileAsync(
+		'pdftoppm',
+		['-jpeg', '-r', '130', '-f', String(first), '-l', String(last), pdfPath, outPrefix],
+		{ timeout: 45000, maxBuffer: 8 * 1024 * 1024 }
+	);
+	const dir = path.dirname(outPrefix);
+	const base = path.basename(outPrefix);
+	const files = fs
+		.readdirSync(dir)
+		.filter((f) => f.startsWith(base + '-') && /\.jpe?g$/i.test(f))
+		.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+		.map((f) => path.join(dir, f));
+	return files;
+}
+
+async function convertWithIlovepdf(filePath, outputZip) {
+	const pageRes = await axios.get('https://www.ilovepdf.com/pdf_to_jpg', {
+		headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36' },
+		timeout: 15000
+	});
+	const match = pageRes.data.match(/"token":"([^"]+)"/);
+	if (!match) throw new Error('Unable to obtain public token.');
+	const token = match[1];
+
+	const startRes = await axios.get(`${BASE}/v1/start/pdfjpg`, {
+		headers: { Authorization: `Bearer ${token}` },
+		timeout: 15000
+	});
+	const server = `https://${startRes.data.server}`;
+	const task = startRes.data.task;
+
+	const upForm = new FormData();
+	upForm.append('task', task);
+	upForm.append('file', fs.createReadStream(filePath), path.basename(filePath));
+	const upRes = await axios.post(`${server}/v1/upload`, upForm, {
+		headers: { Authorization: `Bearer ${token}`, ...upForm.getHeaders() },
+		timeout: 25000
+	});
+	const serverFilename = upRes.data.server_filename;
+
+	const procForm = new FormData();
+	procForm.append('task', task);
+	procForm.append('tool', 'pdfjpg');
+	procForm.append('pdfjpg_mode', 'pages');
+	procForm.append('dpi', '150');
+	procForm.append('output_filename', '{filename}_page');
+	procForm.append('packaged_filename', 'pdf-pages');
+	procForm.append('files[0][server_filename]', serverFilename);
+	procForm.append('files[0][filename]', path.basename(filePath));
+	await axios.post(`${server}/v1/process`, procForm, {
+		headers: { Authorization: `Bearer ${token}`, ...procForm.getHeaders() },
+		timeout: 30000
+	});
+
+	const dlRes = await axios.get(`${server}/v1/download/${task}`, {
+		headers: { Authorization: `Bearer ${token}` },
+		responseType: 'arraybuffer',
+		timeout: 30000
+	});
+	fs.writeFileSync(outputZip, dlRes.data);
+}
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
-  let filePath;
+	const q = m.quoted ? m.quoted : m;
+	const mime = (q.msg || q).mimetype || '';
+	const docName = (q.msg || q)?.fileName || (q.msg || q)?.title || '';
+	const isPdf = /pdf/i.test(mime) || /\.pdf$/i.test(docName);
 
-  if (m.quoted?.mimetype === 'application/pdf') {
-    await m.react('⏳');
+	if (!isPdf) {
+		return m.reply(
+			`🖼️ *محول PDF إلى صور (.pdf2img)*\n` +
+			`━━━━━━━━━━━━━━━━━━━━\n` +
+			`صيفط ملف PDF مع الأمر أو جاوب (Reply) عليه بـ:\n` +
+			`← \`${usedPrefix + command}\` (أول 12 صفحة مباشرة كصور)\n` +
+			`← \`${usedPrefix + command} 13-24\` (لتحديد أرقام الصفحات)\n` +
+			`← \`${usedPrefix + command} 5\` (لتحويل صفحة واحدة فقط)\n\n` +
+			`⚡ *bot amirni hamza*`
+		);
+	}
 
-    if (!fs.existsSync('./tmp')) fs.mkdirSync('./tmp', { recursive: true });
-    const buffer = await m.quoted.download();
-    filePath = `./tmp/${Date.now()}.pdf`;
-    fs.writeFileSync(filePath, buffer);
-  } else if (text) {
-    filePath = text.trim();
-  } else {
-    const userLang = (m.sender && global.db?.data?.users?.[m.sender]?.language) || 'darija';
-    const helpMsgs = {
-      darija: `🤖 *بوت حمزة اعمرني • محول الـ PDF إلى صور*
-━━━━━━━━━━━━━━━━━━━━━
-🖼️ *كيفاش تخدم الأمر:*
+	await m.react('⏳');
+	await m.reply('⏳ *جاري تحويل صفحات الـ PDF إلى صور وإرسالها...*');
 
-1️⃣ *تحويل صفحات PDF إلى صور JPG عالية الدقة:*
-← صيفط ملف PDF وجاوب عليه بـ: \`${usedPrefix + command}\`
+	if (!fs.existsSync('./tmp')) fs.mkdirSync('./tmp', { recursive: true });
+	const stamp = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+	const pdfPath = `./tmp/src_${stamp}.pdf`;
+	const outPrefix = `./tmp/page_${stamp}`;
+	const outputZip = `./tmp/pdf2jpg_${stamp}.zip`;
+	let generatedImgs = [];
 
-📌 *النتيجة:*
-كايجيك ملف مضغوط (ZIP) فيه كاع الصفحات مقادين ومحولين لـ JPG جودة عالية.
+	try {
+		const buffer = await q.download();
+		if (!buffer || buffer.length < 100) {
+			throw new Error('تعذر تحميل ملف PDF من واتساب.');
+		}
+		if (buffer.length > 35 * 1024 * 1024) {
+			throw new Error('حجم ملف PDF كبير جداً (الحد الأقصى 35 MB لتجنب توقف البوت).');
+		}
+		fs.writeFileSync(pdfPath, buffer);
 
-━━━━━━━━━━━━━━━━━━━━━
-⚡ *bot amirni hamza • حمزة اعمرني*`,
-      arabic: `🤖 *بوت حمزة اعمرني • تحويل PDF إلى صور*
-━━━━━━━━━━━━━━━━━━━━━
-🖼️ *طريقة الاستخدام:*
+		const { first, last } = parsePageRange(text);
 
-1️⃣ *تحويل صفحات أي ملف PDF إلى صور JPG عالية الدقة:*
-← قم بالرد (Reply) على أي ملف PDF بالأمر: \`${usedPrefix + command}\`
+		try {
+			generatedImgs = await convertWithPdftoppm(pdfPath, outPrefix, first, last);
+		} catch (localErr) {
+			console.warn('[pdf2jpg] pdftoppm unavailable/failed, trying ilovepdf fallback:', localErr.message);
+			await convertWithIlovepdf(pdfPath, outputZip);
+			await conn.sendFile(
+				m.chat,
+				outputZip,
+				'pdf-pages.zip',
+				`✅ *تم تحويل ملف PDF إلى صور JPG!*\nملف ZIP يحتوي على جميع الصفحات.`,
+				m
+			);
+			await m.react('✅');
+			return;
+		}
 
-📌 *النتيجة:*
-ستستلم أرشيف ZIP يحتوي على جميع الصفحات محولة إلى صور JPG بجودة عالية (300 DPI).
+		if (!generatedImgs.length) {
+			throw new Error(`لم يتم العثور على صفحات في النطاق (${first}-${last}).`);
+		}
 
-━━━━━━━━━━━━━━━━━━━━━
-⚡ *bot amirni hamza • حمزة اعمرني*`,
-      english: `🤖 *Hamza Amirni Bot • PDF to JPG Converter*
-━━━━━━━━━━━━━━━━━━━━━
-🖼️ *How to use:*
+		for (let i = 0; i < generatedImgs.length; i++) {
+			const imgPath = generatedImgs[i];
+			const pageNum = first + i;
+			const caption = i === 0
+				? `🖼️ *صفحة ${pageNum}* (${generatedImgs.length} صور محولة)`
+				: `📄 صفحة ${pageNum}`;
+			await conn.sendMessage(
+				m.chat,
+				{ image: fs.readFileSync(imgPath), caption },
+				{ quoted: i === 0 ? m : undefined }
+			);
+			// Yield briefly to keep event loop responsive
+			await new Promise((r) => setTimeout(r, 350));
+		}
 
-1️⃣ *Convert PDF pages to high-res JPG images:*
-← Reply to any PDF document with: \`${usedPrefix + command}\`
-
-📌 *Result:*
-You will receive a ZIP archive with each page converted into a 300 DPI JPG image.
-
-━━━━━━━━━━━━━━━━━━━━━
-⚡ *bot amirni hamza • حمزة اعمرني*`
-    };
-    return m.reply(helpMsgs[userLang] || helpMsgs.darija);
-  }
-
-  if (!fs.existsSync(filePath)) {
-    throw '❌ The specified PDF file could not be found.';
-  }
-
-  if (!fs.existsSync('./tmp')) fs.mkdirSync('./tmp', { recursive: true });
-  const outputZip = `./tmp/pdf2jpg_${Date.now()}.zip`;
-
-  try {
-    await pdfToJpg(filePath, outputZip, {
-      dpi: '300'
-    });
-
-    await conn.sendFile(
-      m.chat,
-      outputZip,
-      'pdf-pages.zip',
-      `✅ *Conversion Complete!*
-
-Your PDF has been successfully converted into JPG images.
-
-The ZIP archive contains one JPG image for each page.`,
-      m
-    );
-
-    await m.react('✅');
-  } catch (e) {
-    console.error('[pdf2jpg Error]:', e);
-    await m.react('❌');
-    throw `Conversion failed.\n\n${e.message || e}`;
-  } finally {
-    if (m.quoted && fs.existsSync(filePath)) { try { fs.unlinkSync(filePath); } catch (_) {} }
-    if (fs.existsSync(outputZip)) { try { fs.unlinkSync(outputZip); } catch (_) {} }
-  }
+		await m.react('✅');
+	} catch (e) {
+		console.error('[pdf2jpg Error]:', e);
+		await m.react('❌');
+		return m.reply(`❌ تعذر تحويل ملف PDF:\n${e.message || e}`);
+	} finally {
+		try { if (fs.existsSync(pdfPath)) fs.unlinkSync(pdfPath); } catch (_) {}
+		try { if (fs.existsSync(outputZip)) fs.unlinkSync(outputZip); } catch (_) {}
+		for (const f of generatedImgs) {
+			try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (_) {}
+		}
+	}
 };
 
-async function getPublicToken() {
-  const res = await axios.get('https://www.ilovepdf.com/pdf_to_jpg', {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36'
-    },
-    timeout: 15000
-  });
-
-  const match = res.data.match(/"token":"([^"]+)"/);
-
-  if (!match) throw new Error('Unable to obtain public token.');
-
-  return match[1];
-}
-
-async function startTask(token) {
-  const res = await axios.get(`${BASE}/v1/start/pdfjpg`, {
-    headers: {
-      Authorization: `Bearer ${token}`
-    },
-    timeout: 15000
-  });
-
-  return {
-    server: `https://${res.data.server}`,
-    task: res.data.task
-  };
-}
-
-async function uploadFile(server, task, token, filePath) {
-  const form = new FormData();
-
-  form.append('task', task);
-  form.append(
-    'file',
-    fs.createReadStream(filePath),
-    path.basename(filePath)
-  );
-
-  const res = await axios.post(`${server}/v1/upload`, form, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...form.getHeaders()
-    },
-    timeout: 25000
-  });
-
-  return res.data.server_filename;
-}
-
-async function processTask(
-  server,
-  task,
-  token,
-  serverFilename,
-  originalName,
-  mode = 'pages',
-  dpi = '300'
-) {
-  const form = new FormData();
-
-  form.append('task', task);
-  form.append('tool', 'pdfjpg');
-  form.append('pdfjpg_mode', mode);
-  form.append('dpi', dpi);
-  form.append('output_filename', '{filename}_page');
-  form.append('packaged_filename', 'pdf-pages');
-  form.append('files[0][server_filename]', serverFilename);
-  form.append('files[0][filename]', originalName);
-
-  await axios.post(`${server}/v1/process`, form, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...form.getHeaders()
-    },
-    timeout: 30000
-  });
-}
-
-async function downloadResult(server, task, token, outputPath) {
-  const res = await axios.get(`${server}/v1/download/${task}`, {
-    headers: {
-      Authorization: `Bearer ${token}`
-    },
-    responseType: 'arraybuffer',
-    timeout: 30000
-  });
-
-  fs.writeFileSync(outputPath, res.data);
-}
-
-async function pdfToJpg(
-  filePath,
-  outputPath = 'output.zip',
-  {
-    mode = 'pages',
-    dpi = '300'
-  } = {}
-) {
-  const token = await getPublicToken();
-
-  const { server, task } = await startTask(token);
-
-  const serverFilename = await uploadFile(
-    server,
-    task,
-    token,
-    filePath
-  );
-
-  await processTask(
-    server,
-    task,
-    token,
-    serverFilename,
-    path.basename(filePath),
-    mode,
-    dpi
-  );
-
-  await downloadResult(server, task, token, outputPath);
-}
-
-handler.help = [
-  'pdf2jpg',
-  '',
-  '📄 PDF to JPG Converter',
-  '',
-  'Convert every page of a PDF into separate JPG images.',
-  '',
-  'Features:',
-  '• Converts all PDF pages',
-  '• High-quality output (300 DPI)',
-  '• Returns a ZIP archive',
-  '',
-  'How to use:',
-  '1. Reply to a PDF document with the command.',
-  '2. Or provide a local PDF file path.',
-  '',
-  'Examples:',
-  '.pdf2jpg',
-  '.pdf2jpg ./tmp/report.pdf',
-  '',
-  'Output:',
-  '• ZIP file containing JPG images'
-].join('\n');
-
-handler.command = ['pdf2jpg', 'pdf2img', 'pdftoimg', 'pdftojpg'];
+handler.help = ['pdf2img', 'pdf2jpg'];
+handler.command = /^(pdf2jpg|pdf2img|pdftoimg|pdftojpg|pdfimg)$/i;
 handler.tags = ['tools', 'converter'];
 handler.limit = false;
 
