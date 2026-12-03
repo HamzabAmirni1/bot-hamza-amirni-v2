@@ -300,6 +300,10 @@ const handler = async (m, { conn, usedPrefix: _p, command, isOwner, args }) => {
       // Sticker & Media Tools
       'sticker': 'تحويل الصور والفيديوهات إلى ملصق',
       's': 'تحويل الصور والفيديوهات إلى ملصق',
+      'stickersawt': 'تحويل الفيديو إلى ستيكر متحرك + الصوت ديالو',
+      'sswt': 'تحويل الفيديو إلى ستيكر متحرك + الصوت ديالو',
+      'svid': 'تحويل الفيديو إلى ستيكر دائري بالصوت (PTV)',
+      'ptv': 'تحويل الفيديو إلى ستيكر دائري بالصوت (PTV)',
       'toimg': 'تحويل الملصق إلى صورة عادية',
       'editimage': 'إزالة وقص خلفية الصور باحترافية',
       'removebg': 'إزالة خلفية الصور تلقائياً',
@@ -855,6 +859,10 @@ const handler = async (m, { conn, usedPrefix: _p, command, isOwner, args }) => {
       // Sticker & Media Tools
       'sticker': 'تحويل الصور والمقاطع إلى ملصقات',
       's': 'تحويل الصور والمقاطع إلى ملصقات',
+      'stickersawt': 'تحويل الفيديو إلى ملصق متحرك + مقطع صوتي',
+      'sswt': 'تحويل الفيديو إلى ملصق متحرك + مقطع صوتي',
+      'svid': 'تحويل الفيديو إلى فيديو دائري بالصوت (PTV)',
+      'ptv': 'تحويل الفيديو إلى فيديو دائري بالصوت (PTV)',
       'toimg': 'تحويل الملصق إلى صورة قابلة للحفظ',
       'editimage': 'إزالة خلفية الصور تلقائياً',
       'removebg': 'إزالة خلفية الصور تلقائياً',
@@ -1260,6 +1268,10 @@ const handler = async (m, { conn, usedPrefix: _p, command, isOwner, args }) => {
       // Sticker & Media Tools
       'sticker': 'Create sticker from image or short video',
       's': 'Create sticker from image or short video',
+      'stickersawt': 'Convert video to animated sticker + voice note',
+      'sswt': 'Convert video to animated sticker + voice note',
+      'svid': 'Convert video to circular PTV video note with sound',
+      'ptv': 'Convert video to circular PTV video note with sound',
       'toimg': 'Convert WhatsApp sticker back to image',
       'editimage': 'Remove image background automatically',
       'removebg': 'Remove image background automatically',
