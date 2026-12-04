@@ -208,6 +208,7 @@ if (!global.__autoOnlineHeartbeatSet) {
 // In-memory cache to de-duplicate double triggers (e.g. template button click + text reply fallback)
 const recentMessages = new Map();
 
+const SB_URL = (process.env.SUPABASE_URL || 'https://tpchjgdnovfbtvlhhszq.supabase.co').replace(/\/$/, '');
 const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
 
 const _initDisabled = process.env.BOT_DISABLED_COMMANDS === 'true';
@@ -220,7 +221,7 @@ async function incrementStats(cmd) {
 	try {
 		const controller = new AbortController();
 		const timeoutId = setTimeout(() => controller.abort(), 3000);
-		const res = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_stats?select=*&limit=1', {
+		const res = await fetch(`${SB_URL}/rest/v1/bot_stats?select=*&limit=1`, {
 			headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
 			signal: controller.signal
 		});
@@ -247,7 +248,7 @@ async function incrementStats(cmd) {
 
 			const pController = new AbortController();
 			const pTimeoutId = setTimeout(() => pController.abort(), 3000);
-			await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_stats?id=eq.${row.id}`, {
+			await fetch(`${SB_URL}/rest/v1/bot_stats?id=eq.${row.id}`, {
 				method: 'PATCH',
 				headers: {
 					'apikey': SB_KEY,
@@ -282,7 +283,7 @@ async function upsertUserToSupabase(jid, name, botPhone) {
 		const cleanBotPhone = (botPhone || '').replace(/[^0-9]/g, '');
 		const controller = new AbortController();
 		const timeoutId = setTimeout(() => controller.abort(), 3000);
-		await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_users', {
+		await fetch(`${SB_URL}/rest/v1/bot_users`, {
 			method: 'POST',
 			headers: {
 				'apikey': SB_KEY,
@@ -308,7 +309,7 @@ async function logErrorToSupabase(cmd, errorMsg) {
 	try {
 		const controller = new AbortController();
 		const timeoutId = setTimeout(() => controller.abort(), 3000);
-		await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/error_logs', {
+		await fetch(`${SB_URL}/rest/v1/error_logs`, {
 			method: 'POST',
 			headers: {
 				'apikey': SB_KEY,
@@ -337,7 +338,7 @@ async function getAiMemoryFromSupabase(senderJid) {
 		const key = 'ai_hist_' + senderJid;
 		const controller = new AbortController();
 		const timeoutId = setTimeout(() => controller.abort(), 3000);
-		const res = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=eq.${encodeURIComponent(key)}&select=history`, {
+		const res = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=eq.${encodeURIComponent(key)}&select=history`, {
 			headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
 			signal: controller.signal
 		});
@@ -360,7 +361,7 @@ async function saveAiMemoryToSupabase(senderJid, historyArr) {
 		_aiMemoryCache.set(senderJid, trimmed);
 		const controller = new AbortController();
 		const timeoutId = setTimeout(() => controller.abort(), 3000);
-		await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+		await fetch(`${SB_URL}/rest/v1/ai_memory`, {
 			method: 'POST',
 			headers: {
 				'apikey': SB_KEY,
@@ -384,7 +385,7 @@ async function getUserNameFromSupabase(senderJid) {
 		const key = 'name_' + senderJid;
 		const controller = new AbortController();
 		const timeoutId = setTimeout(() => controller.abort(), 3000);
-		const res = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=eq.${encodeURIComponent(key)}&select=history`, {
+		const res = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=eq.${encodeURIComponent(key)}&select=history`, {
 			headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
 			signal: controller.signal
 		});
@@ -406,7 +407,7 @@ async function saveUserNameToSupabase(senderJid, name) {
 		const key = 'name_' + senderJid;
 		const controller = new AbortController();
 		const timeoutId = setTimeout(() => controller.abort(), 3000);
-		await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+		await fetch(`${SB_URL}/rest/v1/ai_memory`, {
 			method: 'POST',
 			headers: {
 				'apikey': SB_KEY,
@@ -457,7 +458,7 @@ async function ensureAutoAiEnabledInSupabase() {
 	__autoAiPushed = true;
 	try {
 		// Upsert auto_ai = true in bot_configs
-		await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_configs', {
+		await fetch(`${SB_URL}/rest/v1/bot_configs`, {
 			method: 'POST',
 			headers: {
 				'apikey': SB_KEY,
@@ -468,7 +469,7 @@ async function ensureAutoAiEnabledInSupabase() {
 			body: JSON.stringify({ key: 'auto_ai', value: 'true' })
 		}).catch(() => {});
 		// Also clear any ai_memory config_auto_ai that might set it to false
-		await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=eq.config_auto_ai', {
+		await fetch(`${SB_URL}/rest/v1/ai_memory?jid=eq.config_auto_ai`, {
 			method: 'DELETE',
 			headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
 		}).catch(() => {});
@@ -480,14 +481,14 @@ ensureAutoAiEnabledInSupabase();
 
 async function ensureDefaultBotModeInSupabase() {
 	try {
-		const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_configs?key=eq.bot_mode&select=key,value', {
+		const fetchRes = await fetch(`${SB_URL}/rest/v1/bot_configs?key=eq.bot_mode&select=key,value`, {
 			headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
 		});
 		if (fetchRes.ok) {
 			const rows = await fetchRes.json();
 			const current = rows?.[0]?.value;
 			if (!current || current === 'group') {
-				await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_configs', {
+				await fetch(`${SB_URL}/rest/v1/bot_configs`, {
 					method: 'POST',
 					headers: {
 						'apikey': SB_KEY,
@@ -497,7 +498,7 @@ async function ensureDefaultBotModeInSupabase() {
 					},
 					body: JSON.stringify({ key: 'bot_mode', value: 'private' })
 				}).catch(() => {});
-				await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+				await fetch(`${SB_URL}/rest/v1/ai_memory`, {
 					method: 'POST',
 					headers: {
 						'apikey': SB_KEY,
@@ -523,7 +524,7 @@ async function syncGlobalConfigsFromSupabase() {
 	try {
 		const controller = new AbortController();
 		const timeoutId = setTimeout(() => controller.abort(), 3000);
-		const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_configs?select=key,value', {
+		const fetchRes = await fetch(`${SB_URL}/rest/v1/bot_configs?select=key,value`, {
 			headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
 			signal: controller.signal
 		});
@@ -592,7 +593,7 @@ async function syncGlobalConfigsFromSupabase() {
 		// Also check ai_memory cloud config backup (jid = 'config_auto_ai' or config_*)
 		const c2 = new AbortController();
 		const t2 = setTimeout(() => c2.abort(), 3000);
-		const fetchRes2 = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=like.config_*&select=jid,history', {
+		const fetchRes2 = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=like.config_*&select=jid,history`, {
 			headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
 			signal: c2.signal
 		});
@@ -823,7 +824,7 @@ export async function handler(chatUpdate) {
 			try {
 				const controller = new AbortController();
 				const timeoutId = setTimeout(() => controller.abort(), 2500);
-				const res = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=eq.lang_${m.sender}&select=history`, {
+				const res = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=eq.lang_${m.sender}&select=history`, {
 					headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
 					signal: controller.signal
 				});

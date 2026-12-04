@@ -104,6 +104,7 @@ function setupSilencer() {
 setupSilencer();
 
 import { Worker } from 'worker_threads';
+import { createHash } from 'crypto';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { watchFile, unwatchFile, readFileSync, existsSync, writeFileSync, mkdirSync, rmSync, readdirSync, unlinkSync, statSync } from 'fs';
@@ -112,6 +113,7 @@ import http from 'http';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
+const SB_URL = (process.env.SUPABASE_URL || 'https://tpchjgdnovfbtvlhhszq.supabase.co').replace(/\/$/, '');
 const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
 const BOT_PHONE = (process.env.PAIRING_NUMBER || '212624855939').toString().replace(/[^0-9]/g, '');
 // Mutable: updated when a pairing code is captured, so backup always uses the real connected phone
@@ -165,7 +167,7 @@ http.createServer(async (req, res) => {
     
     try {
       if (endpoint === 'stats') {
-        const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_stats?select=*&limit=1', {
+        const fetchRes = await fetch(`${SB_URL}/rest/v1/bot_stats?select=*&limit=1`, {
           headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
         });
         const data = await fetchRes.json();
@@ -173,7 +175,7 @@ http.createServer(async (req, res) => {
 
         // Calculate total_users dynamically from bot_users table
         try {
-          const uRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_users?select=count', {
+          const uRes = await fetch(`${SB_URL}/rest/v1/bot_users?select=count`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Prefer': 'count=exact', 'Range': '0-0' }
           });
           const cHeader = uRes.headers.get('content-range') || '';
@@ -198,7 +200,7 @@ http.createServer(async (req, res) => {
       }
       
       if (endpoint === 'sessions') {
-        const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?select=*&order=updated_at.desc', {
+        const fetchRes = await fetch(`${SB_URL}/rest/v1/whatsapp_auth?select=*&order=updated_at.desc`, {
           headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
         });
         const data = await fetchRes.json();
@@ -206,7 +208,7 @@ http.createServer(async (req, res) => {
         // Also fetch configs to include per-bot command status & whitelist
         let cfgMap = {};
         try {
-          const cfgRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=like.config_bot_*&select=jid,history', {
+          const cfgRes = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=like.config_bot_*&select=jid,history`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
           });
           if (cfgRes.ok) {
@@ -240,7 +242,7 @@ http.createServer(async (req, res) => {
       }
       
       if (endpoint === 'aichat') {
-        const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?select=jid,last_image,updated_at&order=updated_at.desc&limit=100', {
+        const fetchRes = await fetch(`${SB_URL}/rest/v1/ai_memory?select=jid,last_image,updated_at&order=updated_at.desc&limit=100`, {
           headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
         });
         const data = await fetchRes.json();
@@ -251,7 +253,7 @@ http.createServer(async (req, res) => {
 
       if (endpoint === 'aichat-detail') {
         const jid = req.url.split('jid=')[1]?.split('&')[0] || '';
-        const fetchRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?select=history,last_image&jid=eq.${encodeURIComponent(jid)}&limit=1`, {
+        const fetchRes = await fetch(`${SB_URL}/rest/v1/ai_memory?select=history,last_image&jid=eq.${encodeURIComponent(jid)}&limit=1`, {
           headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
         });
         const data = await fetchRes.json();
@@ -261,7 +263,7 @@ http.createServer(async (req, res) => {
       }
       
       if (endpoint === 'devmsg') {
-        const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?select=*&order=timestamp.desc&limit=50', {
+        const fetchRes = await fetch(`${SB_URL}/rest/v1/dev_messages?select=*&order=timestamp.desc&limit=50`, {
           headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
         });
         const data = await fetchRes.json();
@@ -273,7 +275,7 @@ http.createServer(async (req, res) => {
       // ── GET /api/broadcasts — broadcast history ────────────
       if (endpoint === 'broadcasts' && req.method === 'GET') {
         try {
-          const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/broadcasts?select=*&order=created_at.desc&limit=30', {
+          const fetchRes = await fetch(`${SB_URL}/rest/v1/broadcasts?select=*&order=created_at.desc&limit=30`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
           });
           const data = await fetchRes.json();
@@ -289,7 +291,7 @@ http.createServer(async (req, res) => {
       // ── GET /api/users — users count from Supabase ─────────
       if (endpoint === 'users' && req.method === 'GET') {
         try {
-          const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_users?select=count', {
+          const fetchRes = await fetch(`${SB_URL}/rest/v1/bot_users?select=count`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Prefer': 'count=exact', 'Range': '0-0' }
           });
           const countHeader = fetchRes.headers.get('content-range') || '';
@@ -312,7 +314,7 @@ http.createServer(async (req, res) => {
           const limit = 50;
           const from = (page - 1) * limit;
           const to = from + limit - 1;
-          const fetchRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_users?select=*&order=last_seen.desc`, {
+          const fetchRes = await fetch(`${SB_URL}/rest/v1/bot_users?select=*&order=last_seen.desc`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Range': `${from}-${to}`, 'Prefer': 'count=exact' }
           });
           const data = await fetchRes.json();
@@ -347,7 +349,7 @@ http.createServer(async (req, res) => {
           const filterBotPhone = (urlParams.get('bot_phone') || '').replace(/[^0-9]/g, '');
 
           // Fetch users from Supabase bot_users
-          const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_users?select=*&order=last_seen.desc', {
+          const fetchRes = await fetch(`${SB_URL}/rest/v1/bot_users?select=*&order=last_seen.desc`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
           });
           const sbUsers = await fetchRes.json();
@@ -445,7 +447,7 @@ http.createServer(async (req, res) => {
             const payload = { jid: targetJid, phone_number: cleanPhone, is_banned: isBanned };
             if (cleanBotPhone) payload.bot_phone = cleanBotPhone;
 
-            await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_users', {
+            await fetch(`${SB_URL}/rest/v1/bot_users`, {
               method: 'POST',
               headers: {
                 'apikey': SB_KEY,
@@ -489,7 +491,7 @@ http.createServer(async (req, res) => {
             // Get all registered users from Supabase bot_users table first, then fallback to global.db
             let users = [];
             try {
-              const uFetch = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_users?select=jid,phone_number', {
+              const uFetch = await fetch(`${SB_URL}/rest/v1/bot_users?select=jid,phone_number`, {
                 headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
               });
               const uRows = await uFetch.json();
@@ -529,7 +531,7 @@ ${text}
                 } catch (_) {}
               }
               // Log to Supabase
-              await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/broadcasts', {
+              await fetch(`${SB_URL}/rest/v1/broadcasts`, {
                 method: 'POST',
                 headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates' },
                 body: JSON.stringify({ text, sent_count: sent, failed_count: 0, total_count: users.length, sent_by: 'dashboard', created_at: new Date().toISOString() })
@@ -549,7 +551,7 @@ ${text}
       }
 
       if (endpoint === 'errors') {
-        const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/error_logs?select=*&order=created_at.desc&limit=50', {
+        const fetchRes = await fetch(`${SB_URL}/rest/v1/error_logs?select=*&order=created_at.desc&limit=50`, {
           headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
         });
         const data = await fetchRes.json();
@@ -564,7 +566,7 @@ ${text}
         req.on('end', async () => {
           try {
             const payload = JSON.parse(body);
-            const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages', {
+            const fetchRes = await fetch(`${SB_URL}/rest/v1/dev_messages`, {
               method: 'POST',
               headers: {
                 'apikey': SB_KEY,
@@ -594,13 +596,13 @@ ${text}
           const targetJid = cleanPhone + '@s.whatsapp.net';
 
           // 1. Fetch from dev_messages
-          const devRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}&order=timestamp.asc`, {
+          const devRes = await fetch(`${SB_URL}/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}&order=timestamp.asc`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
           });
           const devMsgs = await devRes.json();
 
           // 2. Fetch from ai_memory
-          const aiRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=eq.${encodeURIComponent(targetJid)}&limit=1`, {
+          const aiRes = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=eq.${encodeURIComponent(targetJid)}&limit=1`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
           });
           const aiData = await aiRes.json();
@@ -668,7 +670,7 @@ ${text}
         req.on('end', async () => {
           try {
             const { id, reply_text } = JSON.parse(body);
-            const fetchRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?id=eq.${id}`, {
+            const fetchRes = await fetch(`${SB_URL}/rest/v1/dev_messages?id=eq.${id}`, {
               method: 'PATCH',
               headers: {
                 'apikey': SB_KEY,
@@ -685,7 +687,7 @@ ${text}
             // Post reply message to worker thread so Baileys sends reply live to WhatsApp
             if (id) {
               try {
-                const mRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?id=eq.${id}&select=sender_jid,sender_phone,bot_phone`, {
+                const mRes = await fetch(`${SB_URL}/rest/v1/dev_messages?id=eq.${id}&select=sender_jid,sender_phone,bot_phone`, {
                   headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
                 });
                 const mRows = await mRes.json();
@@ -755,7 +757,7 @@ ${reply_text}
             } catch (_) {}
 
             // 3. Insert/update requesting entry for cleanPhone in Supabase
-            await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth', {
+            await fetch(`${SB_URL}/rest/v1/whatsapp_auth`, {
               method: 'POST',
               headers: {
                 'apikey': SB_KEY,
@@ -789,7 +791,7 @@ ${reply_text}
       if (endpoint === 'settings' && req.method === 'GET') {
         const cfg = {};
         try {
-          const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_configs?select=key,value', {
+          const fetchRes = await fetch(`${SB_URL}/rest/v1/bot_configs?select=key,value`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
           });
           if (fetchRes.ok) {
@@ -826,7 +828,7 @@ ${reply_text}
             // 1. Try saving to bot_configs table
             try {
               const rows = Object.entries(settings).map(([key, value]) => ({ key, value: String(value) }));
-              await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_configs', {
+              await fetch(`${SB_URL}/rest/v1/bot_configs`, {
                 method: 'POST',
                 headers: {
                   'apikey': SB_KEY,
@@ -840,7 +842,7 @@ ${reply_text}
 
             // 2. Dual backup save to ai_memory config rows (inline)
             for (const [k, v] of Object.entries(settings)) {
-              fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+              fetch(`${SB_URL}/rest/v1/ai_memory`, {
                 method: 'POST',
                 headers: {
                   'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY,
@@ -900,7 +902,7 @@ ${reply_text}
       // ── GET /api/active-servers — list all active server nodes ────────
       if (endpoint === 'active-servers' && req.method === 'GET') {
         try {
-          const resSup = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=like.server_node_*&select=history', {
+          const resSup = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=like.server_node_*&select=history`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
           });
           const activeServers = [];
@@ -957,7 +959,7 @@ ${reply_text}
             }
 
             // 2. Update Supabase bot_users table
-            await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_users', {
+            await fetch(`${SB_URL}/rest/v1/bot_users`, {
               method: 'POST',
               headers: {
                 'apikey': SB_KEY,
@@ -1003,6 +1005,19 @@ ${reply_text}
         return;
       }
 
+      // ── POST /api/cleanup-db — prune bloated Supabase tables while keeping connected whatsapp_auth sessions ──
+      if (endpoint === 'cleanup-db' && req.method === 'POST') {
+        try {
+          const result = await cleanupNonSessionSupabaseData(true);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, ...result }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err.message }));
+        }
+        return;
+      }
+
       // ── POST /api/resetsession — clear session & restart bot ──
       if (endpoint === 'resetsession' && req.method === 'POST') {
         try {
@@ -1021,7 +1036,7 @@ ${reply_text}
           } catch (_) {}
           
           // 3. Clear session in Supabase
-          await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth', {
+          await fetch(`${SB_URL}/rest/v1/whatsapp_auth`, {
             method: 'POST',
             headers: {
               'apikey': SB_KEY,
@@ -1093,7 +1108,7 @@ ${reply_text}
             stopBotWorker(cleanPhone);
 
             // 2. Delete from Supabase
-            await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
+            await fetch(`${SB_URL}/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
               method: 'DELETE',
               headers: {
                 'apikey': SB_KEY,
@@ -1141,7 +1156,7 @@ ${reply_text}
       // ── Supabase Cloud Config Helper ──────────────────────
       const getConfigsFromSupabase = async () => {
         try {
-          const res = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=like.config_*&select=jid,history', {
+          const res = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=like.config_*&select=jid,history`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
           });
           if (!res.ok) return {};
@@ -1158,7 +1173,7 @@ ${reply_text}
       const saveConfigToSupabase = async (key, val) => {
         try {
           const strVal = typeof val === 'object' ? JSON.stringify(val) : String(val);
-          await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+          await fetch(`${SB_URL}/rest/v1/ai_memory`, {
             method: 'POST',
             headers: {
               'apikey': SB_KEY,
@@ -1482,7 +1497,7 @@ ${reply_text}
       // ── GET /api/bots-list — List all connected/registered bots ──
       if (endpoint === 'bots-list' && req.method === 'GET') {
         try {
-          const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?select=phone_number,status,updated_at&order=updated_at.desc', {
+          const fetchRes = await fetch(`${SB_URL}/rest/v1/whatsapp_auth?select=phone_number,status,updated_at&order=updated_at.desc`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
           });
           const rows = await fetchRes.json() || [];
@@ -1527,7 +1542,7 @@ ${reply_text}
           // 1. Fetch users for this bot from bot_users table
           let userRows = [];
           try {
-            const uRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_users?select=*&order=last_seen.desc&limit=50`, {
+            const uRes = await fetch(`${SB_URL}/rest/v1/bot_users?select=*&order=last_seen.desc&limit=50`, {
               headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
             });
             const allUsers = await uRes.json();
@@ -1540,7 +1555,7 @@ ${reply_text}
           // 2. Fetch dev messages received specifically by this bot
           let devMsgs = [];
           try {
-            const dRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?select=*&order=timestamp.desc&limit=30`, {
+            const dRes = await fetch(`${SB_URL}/rest/v1/dev_messages?select=*&order=timestamp.desc&limit=30`, {
               headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
             });
             const allDev = await dRes.json();
@@ -1554,7 +1569,7 @@ ${reply_text}
           let topCmds = [];
           let totalMsgs = 0;
           try {
-            const stRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_stats?select=*&limit=1', {
+            const stRes = await fetch(`${SB_URL}/rest/v1/bot_stats?select=*&limit=1`, {
               headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
             });
             const stData = await stRes.json();
@@ -1600,7 +1615,7 @@ ${reply_text}
 
             // 1. Save to Supabase ai_memory & bot_configs (config_bot_disabled_commands_PHONE)
             await Promise.all([
-              fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+              fetch(`${SB_URL}/rest/v1/ai_memory`, {
                 method: 'POST',
                 headers: {
                   'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY,
@@ -1608,7 +1623,7 @@ ${reply_text}
                 },
                 body: JSON.stringify([{ jid: `config_bot_disabled_commands_${cleanPhone}`, history: String(isDisabled) }])
               }).catch(() => {}),
-              fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_configs', {
+              fetch(`${SB_URL}/rest/v1/bot_configs`, {
                 method: 'POST',
                 headers: {
                   'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY,
@@ -1616,7 +1631,7 @@ ${reply_text}
                 },
                 body: JSON.stringify({ key: `bot_disabled_commands_${cleanPhone}`, value: String(isDisabled) })
               }).catch(() => {}),
-              fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+              fetch(`${SB_URL}/rest/v1/ai_memory`, {
                 method: 'POST',
                 headers: {
                   'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY,
@@ -1666,7 +1681,7 @@ ${reply_text}
           }
           // Check Supabase access_requests for approved user
           const qRes = await fetch(
-            `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/access_requests?username=eq.${encodeURIComponent(username)}&password=eq.${encodeURIComponent(password)}&status=eq.approved&select=id&limit=1`,
+            `${SB_URL}/rest/v1/access_requests?username=eq.${encodeURIComponent(username)}&password=eq.${encodeURIComponent(password)}&status=eq.approved&select=id&limit=1`,
             { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } }
           );
           const rows = await qRes.json();
@@ -1694,7 +1709,7 @@ ${reply_text}
           if (phone) {
             // Check single request by phone
             const qRes = await fetch(
-              `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/access_requests?phone=eq.${encodeURIComponent(phone)}&order=created_at.desc&limit=1`,
+              `${SB_URL}/rest/v1/access_requests?phone=eq.${encodeURIComponent(phone)}&order=created_at.desc&limit=1`,
               { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } }
             );
             const rows = await qRes.json();
@@ -1708,7 +1723,7 @@ ${reply_text}
           } else {
             // Get all requests (admin)
             const qRes = await fetch(
-              'https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/access_requests?select=*&order=created_at.desc&limit=100',
+              `${SB_URL}/rest/v1/access_requests?select=*&order=created_at.desc&limit=100`,
               { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } }
             );
             const rows = await qRes.json();
@@ -1736,7 +1751,7 @@ ${reply_text}
           }
           // Check if already requested
           const checkRes = await fetch(
-            `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/access_requests?phone=eq.${encodeURIComponent(phone)}&status=eq.pending&select=id&limit=1`,
+            `${SB_URL}/rest/v1/access_requests?phone=eq.${encodeURIComponent(phone)}&status=eq.pending&select=id&limit=1`,
             { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } }
           );
           const existing = await checkRes.json();
@@ -1746,7 +1761,7 @@ ${reply_text}
             return;
           }
           // Insert new request
-          const insertRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/access_requests', {
+          const insertRes = await fetch(`${SB_URL}/rest/v1/access_requests`, {
             method: 'POST',
             headers: {
               'apikey': SB_KEY,
@@ -1786,7 +1801,7 @@ ${reply_text}
           let updateData = { status: action === 'approve' ? 'approved' : 'rejected', updated_at: new Date().toISOString() };
           if (action === 'approve') {
             // Auto-generate credentials
-            const reqRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/access_requests?id=eq.${id}&select=name,phone&limit=1`, {
+            const reqRes = await fetch(`${SB_URL}/rest/v1/access_requests?id=eq.${id}&select=name,phone&limit=1`, {
               headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
             });
             const reqRows = await reqRes.json();
@@ -1797,7 +1812,7 @@ ${reply_text}
             updateData.username = baseName + randNum;
             updateData.password = randPass;
           }
-          const patchRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/access_requests?id=eq.${id}`, {
+          const patchRes = await fetch(`${SB_URL}/rest/v1/access_requests?id=eq.${id}`, {
             method: 'PATCH',
             headers: {
               'apikey': SB_KEY,
@@ -1843,7 +1858,7 @@ ${reply_text}
       // ── GET /api/inbox/conversations — list unique conversations aggregated from dev_messages ──
       if (endpoint === 'inbox/conversations' && req.method === 'GET') {
         try {
-          const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?select=*&order=timestamp.desc&limit=500', {
+          const fetchRes = await fetch(`${SB_URL}/rest/v1/dev_messages?select=*&order=timestamp.desc&limit=500`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
           });
           const messages = await fetchRes.json();
@@ -1857,7 +1872,7 @@ ${reply_text}
           let pinMap = {};
           let archiveMap = {};
           try {
-            const memRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=like.inbox_meta_*', {
+            const memRes = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=like.inbox_meta_*`, {
               headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
             });
             const memRows = await memRes.json();
@@ -1948,7 +1963,7 @@ ${reply_text}
             return;
           }
 
-          const fetchRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}&order=timestamp.asc`, {
+          const fetchRes = await fetch(`${SB_URL}/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}&order=timestamp.asc`, {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
           });
           const rows = await fetchRes.json();
@@ -2047,13 +2062,13 @@ ${text || ''}
 
             const savedText = text || (media_type ? '[' + media_type + ']' : '');
             try {
-              const fetchPending = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?sender_phone=eq.${targetPhone}&replied=eq.false&order=timestamp.desc&limit=1`, {
+              const fetchPending = await fetch(`${SB_URL}/rest/v1/dev_messages?sender_phone=eq.${targetPhone}&replied=eq.false&order=timestamp.desc&limit=1`, {
                 headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
               });
               const pendingRows = await fetchPending.json();
               if (pendingRows && pendingRows.length > 0) {
                 const targetId = pendingRows[0].id;
-                await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?id=eq.${targetId}`, {
+                await fetch(`${SB_URL}/rest/v1/dev_messages?id=eq.${targetId}`, {
                   method: 'PATCH',
                   headers: {
                     'apikey': SB_KEY,
@@ -2067,7 +2082,7 @@ ${text || ''}
                   })
                 });
               } else {
-                await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages', {
+                await fetch(`${SB_URL}/rest/v1/dev_messages`, {
                   method: 'POST',
                   headers: {
                     'apikey': SB_KEY,
@@ -2116,7 +2131,7 @@ ${text || ''}
             const { phone } = JSON.parse(body || '{}');
             const cleanPhone = (phone || '').replace(/[^0-9]/g, '');
             if (cleanPhone) {
-              await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}&replied=eq.false`, {
+              await fetch(`${SB_URL}/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}&replied=eq.false`, {
                 method: 'PATCH',
                 headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
                 body: JSON.stringify({ replied: true })
@@ -2141,12 +2156,12 @@ ${text || ''}
             const { phone } = JSON.parse(body || '{}');
             const cleanPhone = (phone || '').replace(/[^0-9]/g, '');
             if (cleanPhone) {
-              const latestRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}&sender_name=neq.Developer%20(Hamza%20Amirni)&order=timestamp.desc&limit=1`, {
+              const latestRes = await fetch(`${SB_URL}/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}&sender_name=neq.Developer%20(Hamza%20Amirni)&order=timestamp.desc&limit=1`, {
                 headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
               });
               const latestRows = await latestRes.json();
               if (latestRows && latestRows[0]) {
-                await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?id=eq.${latestRows[0].id}`, {
+                await fetch(`${SB_URL}/rest/v1/dev_messages?id=eq.${latestRows[0].id}`, {
                   method: 'PATCH',
                   headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
                   body: JSON.stringify({ replied: false })
@@ -2179,7 +2194,7 @@ ${text || ''}
 
             const metaKey = 'inbox_meta_' + cleanPhone;
             const metaPayload = { note: note || '', pinned: !!pinned, archived: !!archived };
-            await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+            await fetch(`${SB_URL}/rest/v1/ai_memory`, {
               method: 'POST',
               headers: {
                 'apikey': SB_KEY,
@@ -2207,7 +2222,7 @@ ${text || ''}
           const phone = u.searchParams.get('phone') || '';
           const cleanPhone = phone.replace(/[^0-9]/g, '');
           if (cleanPhone) {
-            await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}`, {
+            await fetch(`${SB_URL}/rest/v1/dev_messages?sender_phone=eq.${cleanPhone}`, {
               method: 'DELETE',
               headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
             });
@@ -2277,7 +2292,7 @@ let leaderboardDirty = false;
 
 async function loadLeaderboardFromSupabase() {
   try {
-    const res = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=eq.leaderboard_top_users&select=history', {
+    const res = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=eq.leaderboard_top_users&select=history`, {
       headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
     });
     if (res.ok) {
@@ -2306,7 +2321,7 @@ async function flushLeaderboardToSupabase() {
   leaderboardDirty = false;
   try {
     const top100 = getSortedLeaderboard(100);
-    await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+    await fetch(`${SB_URL}/rest/v1/ai_memory`, {
       method: 'POST',
       headers: {
         'apikey': SB_KEY,
@@ -2430,7 +2445,7 @@ function startBotWorker(phone, isManual = false) {
       const code = pairingMatch[1];
       botInfo.pairingCode = code;
       console.log(`📡 Captured Pairing Code: ${code} for phone +${cleanPhone}`);
-      fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth', {
+      fetch(`${SB_URL}/rest/v1/whatsapp_auth`, {
         method: 'POST',
         headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates' },
         body: JSON.stringify({ phone_number: cleanPhone, pairing_code: code, status: 'requesting', updated_at: new Date().toISOString() })
@@ -2442,7 +2457,7 @@ function startBotWorker(phone, isManual = false) {
       console.log(`🛑 [+${cleanPhone}] WhatsApp account detected as BANNED! Halting worker and disabling restart.`);
       stoppedWorkers.add(cleanPhone);
       botInfo.connected = false;
-      fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
+      fetch(`${SB_URL}/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
         method: 'PATCH',
         headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'banned', updated_at: new Date().toISOString() })
@@ -2467,7 +2482,7 @@ function startBotWorker(phone, isManual = false) {
       if (global._workerExitCounts) global._workerExitCounts[cleanPhone] = 0;
       if (!wasAlreadyConnected) {
         // Immediately clear pairing code and set status to connected in Supabase (once per connection)
-        fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
+        fetch(`${SB_URL}/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
           method: 'PATCH',
           headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: 'connected', pairing_code: null, updated_at: new Date().toISOString() })
@@ -2604,14 +2619,83 @@ function startBotWorker(phone, isManual = false) {
   return w;
 }
 
+let lastDbCleanupAt = 0;
+
+async function cleanupNonSessionSupabaseData(force = false) {
+  const now = Date.now();
+  if (!force && (now - lastDbCleanupAt < 30 * 60 * 1000)) {
+    return { skipped: true, reason: 'throttled' };
+  }
+  lastDbCleanupAt = now;
+
+  const headers = {
+    'apikey': SB_KEY,
+    'Authorization': 'Bearer ' + SB_KEY,
+    'Prefer': 'return=minimal'
+  };
+
+  // Strictly preserve connected whatsapp_auth sessions, bot_configs, config_* keys & leaderboard
+  const targets = [
+    { name: 'error_logs', url: `${SB_URL}/rest/v1/error_logs?id=gt.0` },
+    { name: 'broadcasts', url: `${SB_URL}/rest/v1/broadcasts?id=gt.0` },
+    { name: 'ai_memory_nodes', url: `${SB_URL}/rest/v1/ai_memory?jid=like.server_node_%25` },
+    { name: 'ai_memory_chats', url: `${SB_URL}/rest/v1/ai_memory?and=(jid.not.like.config_%25,jid.neq.leaderboard_top_users)` },
+    { name: 'whatsapp_auth_dead', url: `${SB_URL}/rest/v1/whatsapp_auth?status=in.(logged_out,banned)` }
+  ];
+
+  const report = {};
+  for (const t of targets) {
+    try {
+      const r = await fetch(t.url, { method: 'DELETE', headers, signal: AbortSignal.timeout(10000) });
+      report[t.name] = r.status;
+    } catch (e) {
+      report[t.name] = e.message;
+    }
+  }
+  console.log('🧹 [Supabase Cleanup] Pruned non-session tables (connected sessions preserved):', JSON.stringify(report));
+  return { report };
+}
+
+function restoreLocalSessionsOnDisk() {
+  let localCount = 0;
+  try {
+    const sessionsRoot = join(__dirname, 'sessions');
+    if (!existsSync(sessionsRoot)) return 0;
+    const entries = readdirSync(sessionsRoot, { withFileTypes: true });
+    for (const ent of entries) {
+      if (!ent.isDirectory() || !ent.name.startsWith('session_')) continue;
+      const cleanP = ent.name.replace('session_', '').replace(/[^0-9]/g, '');
+      if (!cleanP || cleanP.length < 10 || stoppedWorkers.has(cleanP)) continue;
+      const dbPath = getBotDbPath(cleanP);
+      if (!existsSync(dbPath)) continue;
+      try {
+        const size = statSync(dbPath).size;
+        if (size <= 4096) continue;
+      } catch (_) {
+        continue;
+      }
+      if (!workersMap.has(cleanP)) {
+        console.log(`💾 [Local Session Restore] Found saved local session on disk for +${cleanP}`);
+        startBotWorker(cleanP);
+        localCount++;
+      }
+    }
+  } catch (e) {
+    console.warn('⚠️ [Local Session Restore] Error scanning ./sessions:', e.message);
+  }
+  return localCount;
+}
+
 async function restoreAllSessions() {
   console.log(`☁️ Restoring all connected sessions from Supabase...`);
   try {
     let rows = null;
+    let lastHttpStatus = 0;
+    let lastErrBody = '';
     for (let attempt = 1; attempt <= 4; attempt++) {
       try {
         const res = await fetch(
-          `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?select=phone_number,status&order=updated_at.desc&limit=50`,
+          `${SB_URL}/rest/v1/whatsapp_auth?select=phone_number,status&order=updated_at.desc&limit=50`,
           {
             headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
             signal: AbortSignal.timeout(12000)
@@ -2621,7 +2705,12 @@ async function restoreAllSessions() {
           rows = await res.json();
           break;
         }
-        console.warn(`⚠️ [Session Restore] Supabase returned HTTP ${res.status} (attempt ${attempt}/4)`);
+        lastHttpStatus = res.status;
+        lastErrBody = await res.text().catch(() => '');
+        console.warn(`⚠️ [Session Restore] Supabase returned HTTP ${res.status} (attempt ${attempt}/4)${lastErrBody ? ': ' + lastErrBody.slice(0, 180) : ''}`);
+        if (res.status === 402 || res.status === 401 || res.status === 403) {
+          break; // Quota/billing or auth block won't recover inside a 4s retry loop
+        }
       } catch (fetchErr) {
         console.warn(`⚠️ [Session Restore] Fetch error (attempt ${attempt}/4): ${fetchErr.message}`);
       }
@@ -2629,7 +2718,17 @@ async function restoreAllSessions() {
     }
 
     if (!Array.isArray(rows)) {
-      console.error('❌ [Session Restore] Failed to fetch sessions from Supabase after 4 attempts! Spawning default bot...');
+      if (lastHttpStatus === 402) {
+        console.error('❌ [Session Restore] Supabase project hit quota/egress limit (HTTP 402). Checking local ./sessions fallback...');
+      } else {
+        console.error('❌ [Session Restore] Failed to fetch sessions from Supabase! Checking local ./sessions fallback...');
+      }
+      const localCount = restoreLocalSessionsOnDisk();
+      if (localCount > 0) {
+        console.log(`🚀 [Fallback] Restored ${localCount} bot(s) from local ./sessions disk!`);
+        return;
+      }
+      console.error('❌ No local saved sessions found on disk. Spawning default bot...');
       startBotWorker(BOT_PHONE);
       return;
     }
@@ -2652,7 +2751,7 @@ async function restoreAllSessions() {
         let sessionDataB64 = null;
         try {
           const sRes = await fetch(
-            `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${encodeURIComponent(r.phone_number)}&select=session_data&limit=1`,
+            `${SB_URL}/rest/v1/whatsapp_auth?phone_number=eq.${encodeURIComponent(r.phone_number)}&select=session_data&limit=1`,
             { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }, signal: AbortSignal.timeout(12000) }
           );
           if (sRes.ok) {
@@ -2692,6 +2791,11 @@ async function restoreAllSessions() {
     }
 
     if (count === 0) {
+      const localCount = restoreLocalSessionsOnDisk();
+      if (localCount > 0) {
+        console.log(`🚀 Restored ${localCount} bot(s) from local ./sessions disk!`);
+        return;
+      }
       console.log(`ℹ️ No active connected sessions in Supabase. Spawning default bot +${BOT_PHONE}...`);
       startBotWorker(BOT_PHONE);
     } else {
@@ -2700,7 +2804,7 @@ async function restoreAllSessions() {
 
     // Restore per-bot profile pictures from Supabase if previously saved
     try {
-      const avRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=like.config_bot_avatar_*&select=jid,history', {
+      const avRes = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=like.config_bot_avatar_*&select=jid,history`, {
         headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
       });
       if (avRes.ok) {
@@ -2723,6 +2827,7 @@ async function restoreAllSessions() {
 }
 
 const lastBackupTimes = new Map();
+const lastBackupHashes = new Map();
 
 async function backupSessionForPhone(phone, force = false) {
   try {
@@ -2734,7 +2839,7 @@ async function backupSessionForPhone(phone, force = false) {
 
     const now = Date.now();
     const last = lastBackupTimes.get(clean) || 0;
-    if (!force && (now - last < 2 * 60 * 1000)) return; // throttle: max once per 2min
+    if (!force && (now - last < 5 * 60 * 1000)) return; // throttle: max once per 5min
 
     const phoneDbPath = getBotDbPath(clean);
     if (!existsSync(phoneDbPath)) return;
@@ -2743,6 +2848,13 @@ async function backupSessionForPhone(phone, force = false) {
     // Reject sessions that are clearly empty (≤ 4096 bytes = empty SQLite shell with no creds)
     if (content.length <= 4096) {
       console.log(`⚠️ Session for +${clean} is too small (${content.length} bytes) — skipping backup to avoid overwriting valid session.`);
+      return;
+    }
+
+    // Skip redundant Supabase egress/writes if auth.db is byte-for-byte identical
+    const hash = createHash('sha256').update(content).digest('hex');
+    if (!force && lastBackupHashes.get(clean) === hash) {
+      lastBackupTimes.set(clean, now);
       return;
     }
 
@@ -2757,7 +2869,7 @@ async function backupSessionForPhone(phone, force = false) {
       updated_at: new Date().toISOString()
     };
 
-    const res = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth', {
+    const res = await fetch(`${SB_URL}/rest/v1/whatsapp_auth`, {
       method: 'POST',
       headers: {
         'apikey': SB_KEY,
@@ -2769,7 +2881,11 @@ async function backupSessionForPhone(phone, force = false) {
     });
 
     if (res.ok) {
+      lastBackupHashes.set(clean, hash);
       console.log(`☁️ Session backed up to Supabase for +${clean}`);
+    } else if (res.status === 402 || res.status === 507) {
+      console.warn(`⚠️ [Backup] Supabase HTTP ${res.status} for +${clean} — running non-session cleanup (preserving sessions)...`);
+      await cleanupNonSessionSupabaseData();
     }
   } catch (err) {
     console.error(`❌ Error backing up session for +${phone}:`, err.message);
@@ -2781,21 +2897,26 @@ function startBackupWatcher() {
   backupWatcherStarted = true;
   console.log('📡 Starting Multi-Bot Supabase session backup watcher...');
 
-  // Periodic session backup (every 8 minutes) for all connected bots — reduced to save CPU/RAM on 512MB Koyeb
+  // Periodic session backup (every 30 minutes, SHA-256 deduplicated) to save Supabase egress/DB quota
   setInterval(() => {
     for (const [phone, info] of workersMap.entries()) {
       if (info.connected) {
         backupSessionForPhone(phone);
       }
     }
-  }, 8 * 60 * 1000);
+  }, 30 * 60 * 1000);
+
+  // Auto-prune non-session tables every 12 hours while preserving whatsapp_auth sessions
+  setInterval(() => {
+    cleanupNonSessionSupabaseData().catch(() => {});
+  }, 12 * 60 * 60 * 1000);
 }
 
 let backupWatcherStarted = false;
 
 async function initStats() {
   try {
-    const res = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_stats?select=id&limit=1', {
+    const res = await fetch(`${SB_URL}/rest/v1/bot_stats?select=id&limit=1`, {
       headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
     });
     const data = await res.json();
@@ -2816,7 +2937,7 @@ async function initStats() {
         ]
       };
       
-      const insertRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_stats', {
+      const insertRes = await fetch(`${SB_URL}/rest/v1/bot_stats`, {
         method: 'POST',
         headers: {
           'apikey': SB_KEY,
@@ -2838,7 +2959,7 @@ async function initStats() {
 
 async function initGlobalConfigs() {
   try {
-    const fetchRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_configs?select=key,value', {
+    const fetchRes = await fetch(`${SB_URL}/rest/v1/bot_configs?select=key,value`, {
       headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
     });
     if (fetchRes.ok) {
@@ -2853,7 +2974,7 @@ async function initGlobalConfigs() {
       });
 
       try {
-        const memRes = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=like.config_bot_disabled_commands_*&select=jid,history', {
+        const memRes = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=like.config_bot_disabled_commands_*&select=jid,history`, {
           headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
         });
         if (memRes.ok) {
@@ -2937,7 +3058,7 @@ async function forceClaimMasterLock() {
       host_type: SERVER_HOST_TYPE,
       last_ping: Date.now()
     };
-    await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+    await fetch(`${SB_URL}/rest/v1/ai_memory`, {
       method: 'POST',
       headers: {
         'apikey': SB_KEY,
@@ -2952,7 +3073,7 @@ async function forceClaimMasterLock() {
 
 async function checkMasterLock() {
   try {
-    const res = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=eq.config_master_server_lock&select=history,updated_at`, {
+    const res = await fetch(`${SB_URL}/rest/v1/ai_memory?jid=eq.config_master_server_lock&select=history,updated_at`, {
       headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
     });
     const now = Date.now();
@@ -3011,7 +3132,7 @@ async function pingServerHeartbeat() {
       is_master: isMasterInstance,
       last_ping: Date.now()
     };
-    await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+    await fetch(`${SB_URL}/rest/v1/ai_memory`, {
       method: 'POST',
       headers: {
         'apikey': SB_KEY,
@@ -3019,7 +3140,7 @@ async function pingServerHeartbeat() {
         'Content-Type': 'application/json',
         'Prefer': 'resolution=merge-duplicates'
       },
-      body: JSON.stringify([{ jid: 'server_node_' + SERVER_INSTANCE_ID, history: JSON.stringify(payload) }])
+      body: JSON.stringify([{ jid: 'server_node_active', history: JSON.stringify(payload) }])
     });
   } catch (_) {}
 }
@@ -3078,7 +3199,7 @@ function startAntiCrashWatchdog() {
   setInterval(async () => {
     try {
       const res = await fetch(
-        `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?select=phone_number,status&status=eq.connected&limit=30`,
+        `${SB_URL}/rest/v1/whatsapp_auth?select=phone_number,status&status=eq.connected&limit=30`,
         { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } }
       );
       if (!res.ok) return;
@@ -3098,7 +3219,7 @@ function startAntiCrashWatchdog() {
           if (!existsSync(targetDb)) {
             try {
               const sRes = await fetch(
-                `https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${encodeURIComponent(r.phone_number)}&select=session_data&limit=1`,
+                `${SB_URL}/rest/v1/whatsapp_auth?phone_number=eq.${encodeURIComponent(r.phone_number)}&select=session_data&limit=1`,
                 { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } }
               );
               const sRows = sRes.ok ? await sRes.json() : [];
@@ -3155,7 +3276,7 @@ function startAntiCrashWatchdog() {
 
 function startServerHeartbeat() {
   pingServerHeartbeat();
-  setInterval(pingServerHeartbeat, 45000);
+  setInterval(pingServerHeartbeat, 120000);
 }
 
 async function init() {
