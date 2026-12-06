@@ -2,7 +2,7 @@
  * plugins/stickersound.js — Create native WhatsApp Audio Stickers (Stickers with Sound)
  * Uses WAProto audioStickerMessage (field 134 -> FutureProofMessage -> stickerMessage + audioMessage)
  * Supports:
- *   1. Video -> Animated 512x512 WebP Sticker + embedded Opus Audio (max 10s)
+ *   1. Video -> Animated WebP Sticker (< 850 KB) + embedded Opus Audio + Waveform (max 10s)
  *   2. Image / Sticker + Audio / Voice Note (quoted + message) -> Native Audio Sticker
  *   3. Bonus modes: `.ptv`/`.svid` (circular PTV video note) & `.stickerptt` (sticker + separate voice fallback)
  */
@@ -12,13 +12,14 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
 import webp from 'node-webpmux';
-import { prepareWAMessageMedia } from 'baileys';
+import { generateWAMessageFromContent, prepareWAMessageMedia } from 'baileys';
 import { ensureAudioStickerProtoPatched } from '../lib/audioStickerProto.js';
 
 ensureAudioStickerProtoPatched();
 
 const execFileAsync = promisify(execFile);
-const MAX_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB safety cap for Koyeb worker RAM
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB input cap for Koyeb worker RAM
+const MAX_STICKER_WEBP_BYTES = 850 * 1024; // WhatsApp requires < 1 MB for animated/audio stickers
 
 async function cleanupFiles(paths = []) {
 	for (const p of paths) {
@@ -62,16 +63,54 @@ async function probeAudioDurationSeconds(audioPath) {
 	return 5;
 }
 
-async function buildWebpSticker(inputPath, outputPath, isVideo, metadata) {
+async function computeAudioWaveform(audioPath) {
+	const samples = 64;
+	const waveform = new Uint8Array(samples);
+	try {
+		const { stdout } = await execFileAsync(
+			'ffmpeg',
+			['-v', 'error', '-i', audioPath, '-ac', '1', '-ar', '4000', '-f', 's16le', 'pipe:1'],
+			{ encoding: 'buffer', maxBuffer: 4 * 1024 * 1024, timeout: 15000 }
+		);
+		const totalSamples = Math.floor(stdout.length / 2);
+		if (totalSamples >= samples) {
+			const blockSize = Math.floor(totalSamples / samples);
+			let maxAmp = 1;
+			const amps = new Array(samples).fill(0);
+			for (let i = 0; i < samples; i++) {
+				let sum = 0;
+				const start = i * blockSize;
+				for (let j = 0; j < blockSize; j++) {
+					const val = Math.abs(stdout.readInt16LE((start + j) * 2));
+					sum += val;
+				}
+				const avg = sum / blockSize;
+				amps[i] = avg;
+				if (avg > maxAmp) maxAmp = avg;
+			}
+			for (let i = 0; i < samples; i++) {
+				waveform[i] = Math.min(100, Math.max(5, Math.round((amps[i] / maxAmp) * 100)));
+			}
+			return waveform;
+		}
+	} catch (_) {}
+
+	for (let i = 0; i < samples; i++) {
+		waveform[i] = 25 + ((i * 19) % 55);
+	}
+	return waveform;
+}
+
+async function encodeWebpPass(inputPath, outputPath, isVideo, { size, fps, q, duration }) {
 	const args = isVideo
 		? [
 			'-y',
 			'-i', inputPath,
-			'-t', '5',
-			'-vf', "scale='min(512,iw)':'min(512,ih)':force_original_aspect_ratio=decrease,fps=15,pad=512:512:-1:-1:color=white@0.0",
+			'-t', String(duration),
+			'-vf', `scale='min(${size},iw)':'min(${size},ih)':force_original_aspect_ratio=decrease,fps=${fps},pad=${size}:${size}:-1:-1:color=white@0.0`,
 			'-vcodec', 'libwebp',
 			'-lossless', '0',
-			'-q:v', '55',
+			'-q:v', String(q),
 			'-loop', '0',
 			'-preset', 'default',
 			'-an',
@@ -81,16 +120,39 @@ async function buildWebpSticker(inputPath, outputPath, isVideo, metadata) {
 		: [
 			'-y',
 			'-i', inputPath,
-			'-vf', "scale='min(512,iw)':'min(512,ih)':force_original_aspect_ratio=decrease,pad=512:512:-1:-1:color=white@0.0",
+			'-vf', `scale='min(${size},iw)':'min(${size},ih)':force_original_aspect_ratio=decrease,pad=${size}:${size}:-1:-1:color=white@0.0`,
 			'-vcodec', 'libwebp',
 			'-lossless', '0',
-			'-q:v', '80',
+			'-q:v', String(q),
 			outputPath
 		];
 
 	await execFileAsync('ffmpeg', args, { timeout: 35000, maxBuffer: 1024 * 1024 });
-	const rawWebp = await fs.readFile(outputPath);
-	return addStickerExif(rawWebp, metadata);
+	return fs.readFile(outputPath);
+}
+
+async function buildWebpSticker(inputPath, outputPath, isVideo, metadata) {
+	const passes = isVideo
+		? [
+			{ size: 512, fps: 12, q: 45, duration: 5 },
+			{ size: 320, fps: 10, q: 32, duration: 4 },
+			{ size: 256, fps: 8, q: 22, duration: 3 }
+		]
+		: [
+			{ size: 512, fps: 1, q: 75, duration: 1 },
+			{ size: 512, fps: 1, q: 45, duration: 1 }
+		];
+
+	let finalBuf = null;
+	let finalSize = 512;
+	for (const pass of passes) {
+		const rawWebp = await encodeWebpPass(inputPath, outputPath, isVideo, pass);
+		finalBuf = await addStickerExif(rawWebp, metadata);
+		finalSize = pass.size;
+		if (finalBuf.length <= MAX_STICKER_WEBP_BYTES) break;
+	}
+
+	return { buffer: finalBuf, width: finalSize, height: finalSize };
 }
 
 async function extractStickerOpusAudio(inputPath, outputPath) {
@@ -111,8 +173,11 @@ async function extractStickerOpusAudio(inputPath, outputPath) {
 		{ timeout: 30000, maxBuffer: 1024 * 1024 }
 	);
 	const audioBuf = await fs.readFile(outputPath);
-	const seconds = await probeAudioDurationSeconds(outputPath);
-	return { audioBuf, seconds };
+	const [seconds, waveform] = await Promise.all([
+		probeAudioDurationSeconds(outputPath),
+		computeAudioWaveform(outputPath)
+	]);
+	return { audioBuf, seconds, waveform };
 }
 
 async function convertToSquarePtvMp4(inputPath, outputPath) {
@@ -165,7 +230,6 @@ let handler = async (m, { conn, text, command, usedPrefix }) => {
 	const isPtvMode = /^(ptv|svid|vsticker|videosticker|circle)$/i.test(command);
 	const isLegacyPairMode = /^(stickerptt|stickervoice|svoice)$/i.test(command);
 
-	// Detect inputs: either single video OR (image/sticker + audio/voice) pair
 	let videoMsg = /video/i.test(selfMime) ? m : /video/i.test(quotedMime) ? m.quoted : null;
 	let visualMsg = null;
 	let audioSrcMsg = null;
@@ -238,6 +302,8 @@ let handler = async (m, { conn, text, command, usedPrefix }) => {
 
 		const exif = parseExifText(text);
 		let stickerBuffer;
+		let stickerWidth = 512;
+		let stickerHeight = 512;
 		let isAnimatedSticker = false;
 		let audioInputPath = tmpVisualIn;
 
@@ -251,7 +317,10 @@ let handler = async (m, { conn, text, command, usedPrefix }) => {
 			}
 			await fs.writeFile(tmpVisualIn, media);
 			isAnimatedSticker = true;
-			stickerBuffer = await buildWebpSticker(tmpVisualIn, tmpWebpOut, true, exif);
+			const built = await buildWebpSticker(tmpVisualIn, tmpWebpOut, true, exif);
+			stickerBuffer = built.buffer;
+			stickerWidth = built.width;
+			stickerHeight = built.height;
 		} else {
 			const visBuf = await visualMsg.download?.();
 			const audBuf = await audioSrcMsg.download?.();
@@ -268,7 +337,10 @@ let handler = async (m, { conn, text, command, usedPrefix }) => {
 				stickerBuffer = await addStickerExif(visBuf, exif);
 			} else {
 				await fs.writeFile(tmpVisualIn, visBuf);
-				stickerBuffer = await buildWebpSticker(tmpVisualIn, tmpWebpOut, false, exif);
+				const built = await buildWebpSticker(tmpVisualIn, tmpWebpOut, false, exif);
+				stickerBuffer = built.buffer;
+				stickerWidth = built.width;
+				stickerHeight = built.height;
 			}
 			await fs.writeFile(tmpAudioIn, audBuf);
 			audioInputPath = tmpAudioIn;
@@ -278,7 +350,6 @@ let handler = async (m, { conn, text, command, usedPrefix }) => {
 		try {
 			audioData = await extractStickerOpusAudio(audioInputPath, tmpOggOut);
 		} catch (_) {
-			// Video has no audio stream — send silent sticker with clear message
 			await conn.sendMessage(m.chat, { sticker: stickerBuffer }, { quoted: m });
 			await m.reply(t(
 				'ℹ️ This video has no audio track, so a silent sticker was created.',
@@ -315,31 +386,34 @@ let handler = async (m, { conn, text, command, usedPrefix }) => {
 				{
 					sticker: stickerBuffer,
 					isAnimated: isAnimatedSticker,
-					width: 512,
-					height: 512
+					width: stickerWidth,
+					height: stickerHeight
 				},
 				{ upload: conn.waUploadToServer }
 			)
 		]);
 
-		const audioStickerPayload = {
+		audioMessage.waveform = audioData.waveform;
+		stickerMessage.stickerSentTs = stickerMessage.stickerSentTs || Date.now();
+		stickerMessage.isAnimated = isAnimatedSticker;
+		stickerMessage.width = stickerWidth;
+		stickerMessage.height = stickerHeight;
+		stickerMessage.audioMessage = audioMessage;
+
+		const content = {
 			audioStickerMessage: {
 				message: {
-					stickerMessage: {
-						...stickerMessage,
-						stickerSentTs: stickerMessage.stickerSentTs || Date.now(),
-						isAnimated: isAnimatedSticker,
-						width: 512,
-						height: 512,
-						stickerAudioFlag: 0,
-						audioMessage
-					}
+					stickerMessage
 				}
 			}
 		};
 
-		await conn.relayMessage(m.chat, audioStickerPayload, {
-			additionalAttributes: { type: 'media', mediatype: 'sticker' }
+		const userJid = conn.user?.jid || conn.decodeJid?.(conn.user?.id) || conn.user?.id || '';
+		const msg = generateWAMessageFromContent(m.chat, content, { userJid });
+
+		await conn.relayMessage(m.chat, msg.message, {
+			messageId: msg.key.id,
+			additionalAttributes: { type: 'media' }
 		});
 
 		if (m.react) await m.react('✅').catch(() => {});

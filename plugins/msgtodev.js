@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { parentPort } from 'worker_threads';
 
-const SUPABASE_URL = 'https://tpchjgdnovfbtvlhhszq.supabase.co';
+const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://tpchjgdnovfbtvlhhszq.supabase.co').replace(/\/$/, '');
 const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
@@ -68,10 +68,11 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 
 	try {
 		let mediaType = null;
+		let mediaBuf = null;
 		let mediaBase64 = null;
 		if (isMedia) {
 			try {
-				const mediaBuf = await q.download?.();
+				mediaBuf = await q.download?.();
 				if (mediaBuf && mediaBuf.length > 0) {
 					mediaType = mime.split('/')[0] || 'document';
 					mediaBase64 = mediaBuf.toString('base64');
@@ -92,15 +93,14 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 		let isFirstMessage = false;
 		try {
 			const checkRes = await fetch(`${SUPABASE_URL}/rest/v1/dev_messages?sender_phone=eq.${senderPhone}&select=id&limit=1`, {
-				headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
+				headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
+				signal: AbortSignal.timeout(8000)
 			});
-			const existingRows = await checkRes.json();
-			if (!existingRows || existingRows.length === 0) {
-				isFirstMessage = true;
+			if (checkRes.ok) {
+				const existingRows = await checkRes.json();
+				if (!existingRows || existingRows.length === 0) isFirstMessage = true;
 			}
-		} catch (_) {
-			isFirstMessage = true;
-		}
+		} catch (_) {}
 
 		// Try to fetch user avatar
 		let profilePic = null;
@@ -130,33 +130,90 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
 			try { payload.profile_pic = profilePic; } catch(_) {}
 		}
 
-		const res = await fetch(`${SUPABASE_URL}/rest/v1/dev_messages`, {
-			method: 'POST',
-			headers: {
-				'apikey': SB_KEY,
-				'Authorization': 'Bearer ' + SB_KEY,
-				'Content-Type': 'application/json',
-				'Prefer': 'return=minimal'
-			},
-			body: JSON.stringify(payload)
-		});
+		// 1. Try saving to Supabase inbox (non-fatal if quota/network fails)
+		let savedToSupabase = false;
+		try {
+			const res = await fetch(`${SUPABASE_URL}/rest/v1/dev_messages`, {
+				method: 'POST',
+				headers: {
+					'apikey': SB_KEY,
+					'Authorization': 'Bearer ' + SB_KEY,
+					'Content-Type': 'application/json',
+					'Prefer': 'return=minimal'
+				},
+				body: JSON.stringify(payload),
+				signal: AbortSignal.timeout(8000)
+			});
+			savedToSupabase = res.ok;
+			if (!res.ok) {
+				const errText = await res.text().catch(() => '');
+				console.warn(`⚠️ msgtodev Supabase HTTP ${res.status} (falling back to direct WhatsApp DM):`, errText.slice(0, 150));
+			}
+		} catch (supErr) {
+			console.warn('⚠️ msgtodev Supabase unreachable (falling back to direct WhatsApp DM):', supErr.message);
+		}
 
-		if (res.ok) {
+		// 2. Always notify dashboard & forward directly to developer WhatsApp number(s)
+		try {
+			parentPort?.postMessage({
+				type: 'inbox_new_message',
+				phone: senderPhone,
+				name: senderName,
+				text: msgContent,
+				media_type: mediaType,
+				timestamp: new Date().toISOString()
+			});
+		} catch (_) {}
+
+		const notifyMsg =
+`╭━━━━━━━━━━━━━━━━╮
+│   📩 رسالة جديدة للمطور (.msgtodev)
+╰━━━━━━━━━━━━━━━━╯
+
+👤 *المرسل:* ${senderName}
+📱 *الرقم:* +${senderPhone}
+💬 *النوع:* ${platform === 'group' ? 'مجموعة' : 'خاص'}
+📎 *المرفق:* ${isMedia ? (mediaType || 'ملف') : 'نص فقط'}
+
+📝 *الرسالة:*
+${msgContent}
+
+━━━━━━━━━━━━━━━━
+🔔 ${savedToSupabase ? 'تم حفظها في لوحة التحكم والرد متاح من صندوق الرسائل.' : 'وصلت مباشرة للواتساب (لوحة Supabase غير متاحة حالياً).'}`;
+
+		const ownerList = Array.isArray(global.owner) && global.owner.length
+			? global.owner.map(o => String(Array.isArray(o) ? o[0] : o).replace(/[^0-9]/g, '')).filter(Boolean)
+			: ['212624855939'];
+
+		let sentToOwner = false;
+		for (const ownerNum of [...new Set(ownerList)]) {
+			const ownerJid = ownerNum + '@s.whatsapp.net';
 			try {
-				parentPort?.postMessage({
-					type: 'inbox_new_message',
-					phone: senderPhone,
-					name: senderName,
-					text: msgContent,
-					media_type: mediaType,
-					timestamp: new Date().toISOString()
-				});
-			} catch (_) {}
-			await m.react('✅');
+				await conn.sendMessage(ownerJid, { text: notifyMsg });
+				if (mediaBuf && mediaBuf.length > 0 && mediaType) {
+					const mediaKey = ['image', 'video', 'audio'].includes(mediaType) ? mediaType : 'document';
+					const mediaPayload = { [mediaKey]: mediaBuf, mimetype: mime };
+					if (mediaKey === 'document') mediaPayload.fileName = `attachment_${Date.now()}`;
+					await conn.sendMessage(ownerJid, mediaPayload).catch(() => {});
+				}
+				sentToOwner = true;
+			} catch (e) {
+				console.error('msgtodev: could not notify owner', ownerNum, e.message);
+			}
+		}
 
-			// Only send confirmation if it is the first interaction in this conversation
-			if (isFirstMessage) {
-				await m.reply(t(
+		if (!savedToSupabase && !sentToOwner) {
+			await m.react('⚠️');
+			return await m.reply(t(
+				'⚠️ Failed to send message, please try again later.',
+				'⚠️ تعذر إرسال الرسالة، يرجى المحاولة لاحقاً.',
+				'⚠️ ما قدرناش نصيفطو الرسالة، عاود حاول من بعد.'
+			));
+		}
+
+		await m.react('✅');
+		if (isFirstMessage || !savedToSupabase) {
+			await m.reply(t(
 `╭━━━━━━━━━━━━━━━━╮
 │   ✅ Message Sent
 ╰━━━━━━━━━━━━━━━━╯
@@ -178,7 +235,7 @@ You will receive a response as soon as possible.
 ${msgContent}
 
 👨‍💻 *تم إيصال رسالتك إلى المطور Hamza Amirni بنجاح.*
-ستصلك إجابة فور مراجعة رسالتك في لوحة التحكم.
+ستصلك إجابة في أقرب وقت إن شاء الله.
 
 ╭━━━━━━━━━━━━━━━━╮
 │ ⚡ bot amirni hamza
@@ -196,41 +253,8 @@ ${msgContent}
 ╭━━━━━━━━━━━━━━━━╮
 │ ⚡ bot amirni hamza
 ╰━━━━━━━━━━━━━━━━╯`
-				));
-			}
-
-			// Notify owners on WhatsApp
-			const notifyMsg = 
-`╭━━━━━━━━━━━━━━━━╮
-│   📩 رسالة جديدة للمطور (.msgtodev)
-╰━━━━━━━━━━━━━━━━╯
-
-👤 *المرسل:* ${senderName}
-📱 *الرقم:* +${senderPhone}
-💬 *النوع:* ${platform === 'group' ? 'مجموعة' : 'خاص'}
-📎 *المرفق:* ${isMedia ? (mediaType || 'ملف') : 'نص فقط'}
-
-📝 *الرسالة:*
-${msgContent}
-
-━━━━━━━━━━━━━━━━
-🔔 يمكنك الرد مباشرة الآن من قسم "صندوق رسائل المطور" في لوحة التحكم!`;
-
-			for (const [ownerNum] of global.owner) {
-				try {
-					await conn.sendMessage(ownerNum + '@s.whatsapp.net', { text: notifyMsg });
-				} catch(e) {
-					console.error('msgtodev: could not notify owner', ownerNum, e.message);
-				}
-			}
-
-		} else {
-			const errText = await res.text();
-			console.error('❌ msgtodev Supabase error [' + res.status + ']:', errText);
-			await m.react('⚠️');
-			await m.reply(t('⚠️ Failed to send message, please try again later.', '⚠️ تعذر إرسال الرسالة، يرجى المحاولة لاحقاً.', '⚠️ ما قدرناش نصيفطو الرسالة، عاود حاول من بعد.'));
+			));
 		}
-
 	} catch (err) {
 		console.error('❌ msgtodev error:', err.message);
 		await m.react('❌');
