@@ -1726,11 +1726,13 @@ async function populateAvatarBotSelector() {
   if (!sel) return;
   try {
     const res = await fetch('/api/bots-list');
-    const bots = await res.json() || [];
-    if (!Array.isArray(bots) || bots.length === 0) {
+    const data = await res.json();
+    const bots = Array.isArray(data) ? data : (Array.isArray(data?.bots) ? data.bots : []);
+    if (bots.length === 0) {
       sel.innerHTML = '<option value="">لا توجد بوتات نشطة حالياً</option>';
       return;
     }
+    bots.sort((a, b) => Number(Boolean(b.connected)) - Number(Boolean(a.connected)));
     sel.innerHTML = bots.map(b => {
       const p = String(b.phone_number || '').replace(/[^0-9]/g, '');
       const statusIcon = b.connected ? '🟢 متصل' : '⚪ غير متصل';

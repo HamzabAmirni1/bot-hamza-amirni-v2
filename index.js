@@ -1497,22 +1497,42 @@ ${reply_text}
       // ── GET /api/bots-list — List all connected/registered bots ──
       if (endpoint === 'bots-list' && req.method === 'GET') {
         try {
-          const fetchRes = await fetch(`${SB_URL}/rest/v1/whatsapp_auth?select=phone_number,status,updated_at&order=updated_at.desc`, {
-            headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
-          });
-          const rows = await fetchRes.json() || [];
           const botMap = new Map();
-          for (let r of rows) {
-            const clean = (r.phone_number || '').replace(/[^0-9]/g, '');
-            if (!clean || botMap.has(clean)) continue;
-            const wInfo = workersMap.get(clean);
-            botMap.set(clean, {
-              phone_number: clean,
-              connected: wInfo ? wInfo.connected : (r.status === 'connected'),
-              last_active: r.updated_at
+          try {
+            const fetchRes = await fetch(`${SB_URL}/rest/v1/whatsapp_auth?select=phone_number,status,updated_at&order=updated_at.desc`, {
+              headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
+              signal: AbortSignal.timeout(8000)
             });
+            const rawRows = fetchRes.ok ? await fetchRes.json() : [];
+            const rows = Array.isArray(rawRows) ? rawRows : [];
+            for (let r of rows) {
+              const clean = (r.phone_number || '').replace(/[^0-9]/g, '');
+              if (!clean || botMap.has(clean)) continue;
+              const wInfo = workersMap.get(clean);
+              botMap.set(clean, {
+                phone_number: clean,
+                connected: wInfo ? wInfo.connected : (r.status === 'connected'),
+                last_active: r.updated_at
+              });
+            }
+          } catch (_) {}
+
+          // Always include active in-memory workers even if not yet synced to Supabase
+          for (const [clean, wInfo] of workersMap.entries()) {
+            if (!clean) continue;
+            const prev = botMap.get(clean);
+            if (!prev) {
+              botMap.set(clean, {
+                phone_number: clean,
+                connected: Boolean(wInfo.connected),
+                last_active: new Date(wInfo.lastActivity || Date.now()).toISOString()
+              });
+            } else if (wInfo.connected) {
+              prev.connected = true;
+            }
           }
-          if (BOT_PHONE && !botMap.has(BOT_PHONE)) {
+
+          if (BOT_PHONE && !botMap.has(BOT_PHONE) && botMap.size === 0) {
             const wInfo = workersMap.get(BOT_PHONE);
             botMap.set(BOT_PHONE, {
               phone_number: BOT_PHONE,
