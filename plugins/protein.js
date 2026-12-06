@@ -15,14 +15,14 @@
 import pkg from '../lib/database.js'
 const { db } = pkg
 
-const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
+const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + 'kIuxtP8sgRpgxSyg9rUlvg_o14ihoQi');
 
 let _proteinSynced = false;
 async function restoreProteinFromSupabase() {
   if (_proteinSynced) return;
   _proteinSynced = true;
   try {
-    const res = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=eq.config_protein_tracker&select=history', {
+    const res = await fetch('https://cycwnsxylxanmwxeuqwj.supabase.co/rest/v1/ai_memory?jid=eq.config_protein_tracker&select=history', {
       headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
       signal: AbortSignal.timeout(4000)
     });
@@ -43,7 +43,7 @@ async function syncProteinToSupabase() {
   try {
     const goals = global.db?.data?.protein_goals || {};
     const logs = global.db?.data?.protein_logs || {};
-    await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+    await fetch('https://cycwnsxylxanmwxeuqwj.supabase.co/rest/v1/ai_memory', {
       method: 'POST',
       headers: {
         'apikey': SB_KEY,

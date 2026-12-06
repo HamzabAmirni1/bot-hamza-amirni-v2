@@ -141,7 +141,7 @@ const handler = async (m, { conn, text, command, usedPrefix }) => {
     // Save broadcast log to Supabase
     try {
         const SB_KEY = process.env.SUPABASE_KEY || process.env.SB_KEY || '';
-        const SB_URL = 'https://tpchjgdnovfbtvlhhszq.supabase.co';
+        const SB_URL = 'https://cycwnsxylxanmwxeuqwj.supabase.co';
         await fetch(`${SB_URL}/rest/v1/broadcasts`, {
             method: 'POST',
             headers: {

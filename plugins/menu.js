@@ -1,7 +1,7 @@
 import moment from 'moment-timezone';
 import fs from 'fs';
 
-const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
+const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + 'kIuxtP8sgRpgxSyg9rUlvg_o14ihoQi');
 let cachedDbUserCount = 0;
 let lastUserCountFetch = 0;
 
@@ -13,7 +13,7 @@ async function getDbUserCount() {
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2500);
-    const res = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_users?select=count', {
+    const res = await fetch('https://cycwnsxylxanmwxeuqwj.supabase.co/rest/v1/bot_users?select=count', {
       headers: {
         'apikey': SB_KEY,
         'Authorization': 'Bearer ' + SB_KEY,

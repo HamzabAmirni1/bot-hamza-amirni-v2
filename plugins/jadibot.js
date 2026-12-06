@@ -6,7 +6,7 @@
 // 3. One-tap Quick-Reply button for Owner to generate pairing code
 // ============================================================
 
-const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
+const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + 'kIuxtP8sgRpgxSyg9rUlvg_o14ihoQi');
 
 let handler = async (m, { conn, args, text, command, usedPrefix, isOwner }) => {
     let user = global.db?.data?.users?.[m.sender] || {};
@@ -52,7 +52,7 @@ let handler = async (m, { conn, args, text, command, usedPrefix, isOwner }) => {
         } catch (_) {
             // Also notify Supabase directly as fallback
             try {
-                await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth', {
+                await fetch('https://cycwnsxylxanmwxeuqwj.supabase.co/rest/v1/whatsapp_auth', {
                     method: 'POST',
                     headers: {
                         'apikey': SB_KEY,
@@ -90,7 +90,7 @@ let handler = async (m, { conn, args, text, command, usedPrefix, isOwner }) => {
 
             // Try Supabase directly
             try {
-                const sRes = await fetch(`https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${targetPhone}&select=pairing_code,status`, {
+                const sRes = await fetch(`https://cycwnsxylxanmwxeuqwj.supabase.co/rest/v1/whatsapp_auth?phone_number=eq.${targetPhone}&select=pairing_code,status`, {
                     headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
                 });
                 if (sRes.ok) {

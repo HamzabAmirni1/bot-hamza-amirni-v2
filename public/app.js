@@ -2,8 +2,8 @@
 // BOT AMIRNI HAMZA — DASHBOARD FRONTEND LOGIC (app.js)
 // ==============================================================================
 
-const DEF_URL = 'https://tpchjgdnovfbtvlhhszq.supabase.co';
-const DEF_KEY = 'sb_publishable_gv0guj6Es3nZYktbwoHTdQ_QOkaU3us';
+const DEF_URL = 'https://cycwnsxylxanmwxeuqwj.supabase.co';
+const DEF_KEY = 'sb_publishable_2S3E9imjPANpdP9r6X3C3A_t9VdPtMF';
 
 let cfg = {
   url: localStorage.getItem('sb_url') || DEF_URL,

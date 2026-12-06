@@ -1,7 +1,7 @@
 import PhoneNumber from 'awesome-phonenumber';
 
-const SUPABASE_URL = 'https://tpchjgdnovfbtvlhhszq.supabase.co';
-const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
+const SUPABASE_URL = 'https://cycwnsxylxanmwxeuqwj.supabase.co';
+const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + 'kIuxtP8sgRpgxSyg9rUlvg_o14ihoQi');
 
 // Moroccan Mobile & Fixed Prefix Mapping based on ANRT specifications
 const MOROCCAN_OPERATORS = [

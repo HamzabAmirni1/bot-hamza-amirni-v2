@@ -1,4 +1,4 @@
-const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
+const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + 'kIuxtP8sgRpgxSyg9rUlvg_o14ihoQi');
 
 let handler = async (m, { conn }) => {
 	const userLang = global.db?.data?.users?.[m.sender]?.language || 'darija';
@@ -9,7 +9,7 @@ let handler = async (m, { conn }) => {
 
 	// Query Supabase bot_users table for exact total users in Supabase database
 	try {
-		const res = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/bot_users?select=count', {
+		const res = await fetch('https://cycwnsxylxanmwxeuqwj.supabase.co/rest/v1/bot_users?select=count', {
 			headers: {
 				'apikey': SB_KEY,
 				'Authorization': 'Bearer ' + SB_KEY,

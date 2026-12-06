@@ -8,7 +8,7 @@
 import axios from 'axios';
 import { getPrayerTimes } from './salat.js';
 
-const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
+const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + 'kIuxtP8sgRpgxSyg9rUlvg_o14ihoQi');
 const TZ = 'UTC'; // Morocco GMT+0 (المغرب توقيت غرينتش)
 
 // Surat Al-Kahf Official CDN MP3 recitations
@@ -47,7 +47,7 @@ async function restoreSubscribersFromSupabase() {
   if (_syncedFromSupabase) return;
   _syncedFromSupabase = true;
   try {
-    const res = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=eq.config_salat_subscribers&select=history', {
+    const res = await fetch('https://cycwnsxylxanmwxeuqwj.supabase.co/rest/v1/ai_memory?jid=eq.config_salat_subscribers&select=history', {
       headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
       signal: AbortSignal.timeout(5000)
     });

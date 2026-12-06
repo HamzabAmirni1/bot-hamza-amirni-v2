@@ -1,8 +1,8 @@
 import { randomUUID } from 'crypto';
 import { parentPort } from 'worker_threads';
 
-const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://tpchjgdnovfbtvlhhszq.supabase.co').replace(/\/$/, '');
-const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
+const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://cycwnsxylxanmwxeuqwj.supabase.co').replace(/\/$/, '');
+const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + 'kIuxtP8sgRpgxSyg9rUlvg_o14ihoQi');
 
 let handler = async (m, { conn, text, usedPrefix, command }) => {
 	const userLang = global.db?.data?.users?.[m.sender]?.language || 'darija';

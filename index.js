@@ -113,8 +113,8 @@ import http from 'http';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-const SB_URL = (process.env.SUPABASE_URL || 'https://tpchjgdnovfbtvlhhszq.supabase.co').replace(/\/$/, '');
-const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
+const SB_URL = (process.env.SUPABASE_URL || 'https://cycwnsxylxanmwxeuqwj.supabase.co').replace(/\/$/, '');
+const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + 'kIuxtP8sgRpgxSyg9rUlvg_o14ihoQi');
 const BOT_PHONE = (process.env.PAIRING_NUMBER || '212624855939').toString().replace(/[^0-9]/g, '');
 // Mutable: updated when a pairing code is captured, so backup always uses the real connected phone
 let currentBotPhone = BOT_PHONE;
@@ -2957,6 +2957,15 @@ async function initStats() {
   }
 }
 
+const DEFAULT_SEEDED_ADMINS = [
+  '212604611677', '212614444009', '212632048566', '212635152392',
+  '212645767454', '212673635594', '212675991081', '212701689265',
+  '212713813199', '212716153352', '212719342096', '212719955131',
+  '212720758848', '212721857037', '212722100884', '212724658373',
+  '212750575516', '212754309730', '212772646624', '212775088581',
+  '212787812746', '166618994847748', '63068004421871', '244392950517866'
+];
+
 async function initGlobalConfigs() {
   try {
     const fetchRes = await fetch(`${SB_URL}/rest/v1/bot_configs?select=key,value`, {
@@ -3024,6 +3033,26 @@ async function initGlobalConfigs() {
         global.botOwners = Array.isArray(parsedOwners) ? parsedOwners.map(o => String(Array.isArray(o) ? o[0] : o).replace(/[^0-9]/g, '')) : [];
       } catch (_) {
         global.botOwners = [];
+      }
+
+      // Auto-seed pre-configured bot admins on a fresh Supabase database
+      let currentAdmins = [];
+      try { currentAdmins = JSON.parse(cfg.bot_admins || '[]'); } catch (_) {}
+      if (!Array.isArray(currentAdmins) || currentAdmins.length === 0) {
+        try {
+          const adminJson = JSON.stringify(DEFAULT_SEEDED_ADMINS);
+          await fetch(`${SB_URL}/rest/v1/bot_configs`, {
+            method: 'POST',
+            headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates' },
+            body: JSON.stringify([{ key: 'bot_admins', value: adminJson, updated_at: new Date().toISOString() }])
+          });
+          await fetch(`${SB_URL}/rest/v1/ai_memory`, {
+            method: 'POST',
+            headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates' },
+            body: JSON.stringify([{ jid: 'config_bot_admins', history: adminJson }])
+          });
+          console.log(`🛡️ Seeded ${DEFAULT_SEEDED_ADMINS.length} bot admins to Supabase.`);
+        } catch (_) {}
       }
       
       console.log('⚙️ Initialized global configs from Supabase:', {

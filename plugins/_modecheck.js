@@ -9,7 +9,7 @@
 // admin / self / owner / vu: Bot Admins & Owners ONLY (all chats)
 // ============================================================
 
-const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
+const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + 'kIuxtP8sgRpgxSyg9rUlvg_o14ihoQi');
 let _lastModeSync = 0;
 
 async function syncSettingsFromSupabase() {
@@ -19,7 +19,7 @@ async function syncSettingsFromSupabase() {
 	try {
 		const controller = new AbortController();
 		const timeoutId = setTimeout(() => controller.abort(), 4000);
-		const res = await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory?jid=like.config_*&select=jid,history', {
+		const res = await fetch('https://cycwnsxylxanmwxeuqwj.supabase.co/rest/v1/ai_memory?jid=like.config_*&select=jid,history', {
 			headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
 			signal: controller.signal
 		});

@@ -6,11 +6,11 @@
 
 import fs from 'fs';
 
-const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + '4lLHRFxXBb4cYCmmIoQc7g_wwq9YH2S');
+const SB_KEY = process.env.SUPABASE_SECRET_KEY || ('sb_secret_' + 'kIuxtP8sgRpgxSyg9rUlvg_o14ihoQi');
 
 async function saveBotAvatarToSupabase(botPhone, base64Data) {
 	try {
-		await fetch('https://tpchjgdnovfbtvlhhszq.supabase.co/rest/v1/ai_memory', {
+		await fetch('https://cycwnsxylxanmwxeuqwj.supabase.co/rest/v1/ai_memory', {
 			method: 'POST',
 			headers: {
 				'apikey': SB_KEY,
