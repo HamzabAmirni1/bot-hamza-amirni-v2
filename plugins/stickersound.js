@@ -7,13 +7,18 @@
  *   3. Bonus modes: `.ptv`/`.svid` (circular PTV video note) & `.stickerptt` (sticker + separate voice fallback)
  */
 import { execFile } from 'child_process';
+import { randomBytes } from 'crypto';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
 import webp from 'node-webpmux';
-import { generateWAMessageFromContent, prepareWAMessageMedia } from 'baileys';
-import { ensureAudioStickerProtoPatched } from '../lib/audioStickerProto.js';
+import { prepareWAMessageMedia } from 'baileys';
+import {
+	ensureAudioStickerProtoPatched,
+	registerPendingAudioSticker,
+	unregisterPendingAudioSticker
+} from '../lib/audioStickerProto.js';
 
 ensureAudioStickerProtoPatched();
 
@@ -162,6 +167,7 @@ async function extractStickerOpusAudio(inputPath, outputPath) {
 			'-y',
 			'-i', inputPath,
 			'-vn',
+			'-map', '0:a:0',
 			'-t', '10',
 			'-c:a', 'libopus',
 			'-b:a', '64k',
@@ -371,7 +377,8 @@ let handler = async (m, { conn, text, command, usedPrefix }) => {
 			return;
 		}
 
-		// Native WhatsApp Audio Sticker (audioStickerMessage = field 134)
+		// Native WhatsApp Audio Sticker (relayed as stickerMessage so Baileys sends mediatype="sticker"
+		// and Message.encode wraps into field 134 -> 1 -> 26 + field 24=0 + field 26=audioMessage)
 		const [{ audioMessage }, { stickerMessage }] = await Promise.all([
 			prepareWAMessageMedia(
 				{
@@ -398,23 +405,21 @@ let handler = async (m, { conn, text, command, usedPrefix }) => {
 		stickerMessage.isAnimated = isAnimatedSticker;
 		stickerMessage.width = stickerWidth;
 		stickerMessage.height = stickerHeight;
-		stickerMessage.audioMessage = audioMessage;
+		stickerMessage.isAvatar = false;
+		stickerMessage.isAiSticker = false;
+		stickerMessage.isLottie = false;
 
-		const content = {
-			audioStickerMessage: {
-				message: {
-					stickerMessage
-				}
-			}
-		};
-
-		const userJid = conn.user?.jid || conn.decodeJid?.(conn.user?.id) || conn.user?.id || '';
-		const msg = generateWAMessageFromContent(m.chat, content, { userJid });
-
-		await conn.relayMessage(m.chat, msg.message, {
-			messageId: msg.key.id,
-			additionalAttributes: { type: 'media' }
+		registerPendingAudioSticker(stickerMessage.fileSha256, {
+			audioMessage,
+			emoji: '🔊'
 		});
+
+		const messageId = '3EB0' + randomBytes(9).toString('hex').toUpperCase();
+		try {
+			await conn.relayMessage(m.chat, { stickerMessage }, { messageId });
+		} finally {
+			unregisterPendingAudioSticker(stickerMessage.fileSha256);
+		}
 
 		if (m.react) await m.react('✅').catch(() => {});
 	} catch (e) {
