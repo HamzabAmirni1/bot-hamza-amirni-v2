@@ -35,10 +35,22 @@ try {
     if (!fs.existsSync('./tmp')) fs.mkdirSync('./tmp', { recursive: true });
 } catch (_) {}
 
-// Graceful container shutdown on Koyeb redeploy: kill all workers immediately so old container releases sessions
-process.on('SIGTERM', () => {
-    console.log('🛑 SIGTERM received — gracefully stopping all bot workers...');
+// Graceful container shutdown on Koyeb redeploy: backup connected sessions then stop all workers
+async function gracefulShutdown(signalName) {
+    console.log(`🛑 ${signalName} received — backing up active sessions and stopping workers...`);
     try {
+        if (typeof workersMap !== 'undefined' && typeof backupSessionForPhone === 'function') {
+            const pendingBackups = [];
+            for (const [phone, info] of workersMap.entries()) {
+                if (info.connected) pendingBackups.push(backupSessionForPhone(phone, true));
+            }
+            if (pendingBackups.length) {
+                await Promise.race([
+                    Promise.allSettled(pendingBackups),
+                    new Promise(r => setTimeout(r, 2500))
+                ]);
+            }
+        }
         if (typeof workersMap !== 'undefined') {
             for (const [, info] of workersMap.entries()) {
                 try { info.worker?.terminate(); } catch (_) {}
@@ -46,19 +58,10 @@ process.on('SIGTERM', () => {
         }
     } catch (_) {}
     process.exit(0);
-});
+}
 
-process.on('SIGINT', () => {
-    console.log('🛑 SIGINT received — shutting down...');
-    try {
-        if (typeof workersMap !== 'undefined') {
-            for (const [, info] of workersMap.entries()) {
-                try { info.worker?.terminate(); } catch (_) {}
-            }
-        }
-    } catch (_) {}
-    process.exit(0);
-});
+process.on('SIGTERM', () => { gracefulShutdown('SIGTERM'); });
+process.on('SIGINT', () => { gracefulShutdown('SIGINT'); });
 
 function setupSilencer() {
     const _err = console.error.bind(console);
@@ -2444,6 +2447,7 @@ function startBotWorker(phone, isManual = false) {
     worker: w,
     phone: cleanPhone,
     connected: false,
+    syncedConnectedOnce: false,
     pairingCode: null,
     spawnTime: Date.now(),
     lastActivity: Date.now(),
@@ -2453,6 +2457,26 @@ function startBotWorker(phone, isManual = false) {
     isConn: false
   };
   workersMap.set(cleanPhone, botInfo);
+
+  function markConnectedAndBackup() {
+    botInfo.connected = true;
+    botInfo.pairingCode = null;
+    if (global._workerExitCounts) global._workerExitCounts[cleanPhone] = 0;
+    if (botInfo.syncedConnectedOnce) return;
+    botInfo.syncedConnectedOnce = true;
+
+    fetch(`${SB_URL}/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
+      method: 'PATCH',
+      headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'connected', pairing_code: null, updated_at: new Date().toISOString() })
+    }).catch((e) => {
+      console.warn(`⚠️ [Auth Status] Failed to mark +${cleanPhone} connected:`, e?.message || e);
+    });
+
+    // Force immediate backup on first connect + re-check after 15s once SQLite creds flush
+    backupSessionForPhone(cleanPhone, true);
+    setTimeout(() => backupSessionForPhone(cleanPhone, true), 15000);
+  }
 
   w.stdout.on('data', (chunk) => {
     botInfo.lastActivity = Date.now();
@@ -2496,22 +2520,7 @@ function startBotWorker(phone, isManual = false) {
                            chunkStr.includes('Menunggu Pesan Baru');
 
     if (isConnectEvent) {
-      const wasAlreadyConnected = !!botInfo.connected;
-      botInfo.connected = true;
-      botInfo.pairingCode = null;
-      if (global._workerExitCounts) global._workerExitCounts[cleanPhone] = 0;
-      if (!wasAlreadyConnected) {
-        // Immediately clear pairing code and set status to connected in Supabase (once per connection)
-        fetch(`${SB_URL}/rest/v1/whatsapp_auth?phone_number=eq.${cleanPhone}`, {
-          method: 'PATCH',
-          headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'connected', pairing_code: null, updated_at: new Date().toISOString() })
-        }).catch(() => {});
-
-        // Backup session once on real connection + once after 30s
-        backupSessionForPhone(cleanPhone, false);
-        setTimeout(() => backupSessionForPhone(cleanPhone, true), 30000);
-      }
+      markConnectedAndBackup();
     }
 
     const translated = chunkStr
@@ -2570,7 +2579,7 @@ function startBotWorker(phone, isManual = false) {
       botInfo.isConn = (typeof msg.isConnected === 'boolean') ? msg.isConnected : botInfo.isConn;
       if (msg.wsReady === 1 || msg.isConnected) {
         botInfo.lastHealthyWs = Date.now();
-        botInfo.connected = true;
+        markConnectedAndBackup();
       }
     } else if (msg?.type === 'track_user_usage' && msg.phone) {
       const p = String(msg.phone).replace(/[^0-9]/g, '');
@@ -2862,7 +2871,10 @@ async function backupSessionForPhone(phone, force = false) {
     if (!force && (now - last < 5 * 60 * 1000)) return; // throttle: max once per 5min
 
     const phoneDbPath = getBotDbPath(clean);
-    if (!existsSync(phoneDbPath)) return;
+    if (!existsSync(phoneDbPath)) {
+      if (force) console.warn(`⚠️ [Backup] Session DB missing on disk for +${clean}: ${phoneDbPath}`);
+      return;
+    }
 
     const content = readFileSync(phoneDbPath);
     // Reject sessions that are clearly empty (≤ 4096 bytes = empty SQLite shell with no creds)
@@ -2906,6 +2918,9 @@ async function backupSessionForPhone(phone, force = false) {
     } else if (res.status === 402 || res.status === 507) {
       console.warn(`⚠️ [Backup] Supabase HTTP ${res.status} for +${clean} — running non-session cleanup (preserving sessions)...`);
       await cleanupNonSessionSupabaseData();
+    } else {
+      const errTxt = await res.text().catch(() => '');
+      console.warn(`⚠️ [Backup] Failed for +${clean} (HTTP ${res.status}): ${errTxt.slice(0, 150)}`);
     }
   } catch (err) {
     console.error(`❌ Error backing up session for +${phone}:`, err.message);
