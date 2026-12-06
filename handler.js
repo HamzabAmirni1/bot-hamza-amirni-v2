@@ -160,6 +160,122 @@ if (parentPort && !global.__parentPortListenerAdded) {
 							console.error(`❌ [Worker +${currentPhone}] Failed to update profile picture:`, err.message);
 						}
 					}
+				} else if (msg.type === 'fetch_wa_blocklist') {
+					const sock = global.conn;
+					const currentPhone = (sock?.user?.id || sock?.user?.jid || '').split(':')[0].split('@')[0].replace(/[^0-9]/g, '');
+					if (msg.phone && currentPhone && String(msg.phone).replace(/[^0-9]/g, '') !== currentPhone) return;
+					try {
+						if (!sock || typeof sock.fetchBlocklist !== 'function') {
+							throw new Error('WhatsApp socket not connected yet.');
+						}
+						const rawList = await sock.fetchBlocklist();
+						const list = Array.isArray(rawList) ? rawList : [];
+						const items = [];
+						const maxFetch = list.slice(0, 120);
+
+						async function resolveBlockedEntry(rawJid) {
+							let jid = sock.decodeJid ? sock.decodeJid(rawJid) : String(rawJid || '');
+							if (jid.endsWith('@lid')) {
+								try {
+									if (typeof sock.getJid === 'function') {
+										const mapped = sock.getJid(jid);
+										if (mapped && !mapped.endsWith('@lid')) jid = mapped;
+									}
+									if (jid.endsWith('@lid') && sock.signalRepository?.lidMapping?.getPNForLID) {
+										const pn = await sock.signalRepository.lidMapping.getPNForLID(jid);
+										if (pn && !pn.endsWith('@lid')) jid = sock.decodeJid ? sock.decodeJid(pn) : pn;
+									}
+								} catch (_) {}
+							}
+							const phone = jid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+							let name = '';
+							try {
+								const chatRec = sock.chats?.[jid] || sock.chats?.[rawJid];
+								const dbRec = global.db?.data?.users?.[jid] || global.db?.data?.users?.[rawJid];
+								name = chatRec?.name || chatRec?.notify || chatRec?.verifiedName || dbRec?.name || '';
+								if (!name && typeof sock.getName === 'function') {
+									const gn = await Promise.resolve(sock.getName(jid));
+									if (gn && gn !== phone && !gn.includes('@')) name = gn;
+								}
+							} catch (_) {}
+
+							let avatar = '';
+							try {
+								const ppUrl = await Promise.race([
+									sock.profilePictureUrl(jid, 'image'),
+									new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3500))
+								]);
+								if (ppUrl && typeof ppUrl === 'string' && !ppUrl.includes('24fa902ead26340f3df2c.png')) {
+									avatar = ppUrl;
+								}
+							} catch (_) {}
+
+							return { jid, rawJid, phone: phone || jid.split('@')[0], name: name || '', avatar };
+						}
+
+						for (let i = 0; i < maxFetch.length; i += 8) {
+							const batch = await Promise.all(maxFetch.slice(i, i + 8).map(resolveBlockedEntry));
+							items.push(...batch);
+						}
+
+						parentPort?.postMessage({
+							type: 'wa_blocklist_result',
+							requestId: msg.requestId,
+							phone: currentPhone,
+							ok: true,
+							total: list.length,
+							items
+						});
+					} catch (err) {
+						parentPort?.postMessage({
+							type: 'wa_blocklist_result',
+							requestId: msg.requestId,
+							phone: currentPhone,
+							ok: false,
+							error: err?.message || String(err)
+						});
+					}
+				} else if (msg.type === 'update_wa_block_status') {
+					const sock = global.conn;
+					const currentPhone = (sock?.user?.id || sock?.user?.jid || '').split(':')[0].split('@')[0].replace(/[^0-9]/g, '');
+					if (msg.phone && currentPhone && String(msg.phone).replace(/[^0-9]/g, '') !== currentPhone) return;
+					try {
+						if (!sock || typeof sock.updateBlockStatus !== 'function') {
+							throw new Error('WhatsApp socket not connected yet.');
+						}
+						let targetJid = String(msg.targetJid || '').trim();
+						if (!targetJid.includes('@')) {
+							let digits = targetJid.replace(/[^\d]/g, '');
+							if (digits.startsWith('00')) digits = digits.slice(2);
+							if (/^0[5-7]\d{8}$/.test(digits)) digits = '212' + digits.slice(1);
+							targetJid = digits ? `${digits}@s.whatsapp.net` : '';
+						}
+						if (!targetJid) throw new Error('Invalid target WhatsApp number/JID.');
+						if (targetJid.endsWith('@lid') && sock.signalRepository?.lidMapping?.getPNForLID) {
+							try {
+								const pn = await sock.signalRepository.lidMapping.getPNForLID(targetJid);
+								if (pn && !pn.endsWith('@lid')) targetJid = sock.decodeJid ? sock.decodeJid(pn) : pn;
+							} catch (_) {}
+						}
+						const action = msg.action === 'block' ? 'block' : 'unblock';
+						await sock.updateBlockStatus(targetJid, action);
+						parentPort?.postMessage({
+							type: 'wa_block_update_result',
+							requestId: msg.requestId,
+							phone: currentPhone,
+							ok: true,
+							targetJid,
+							action
+						});
+					} catch (err) {
+						parentPort?.postMessage({
+							type: 'wa_block_update_result',
+							requestId: msg.requestId,
+							phone: currentPhone,
+							ok: false,
+							error: err?.message || String(err)
+						});
+					}
 				} else if (msg.type === 'ping') {
 					// Heartbeat Watchdog response: reports real WhatsApp connection state
 					if (parentPort) {

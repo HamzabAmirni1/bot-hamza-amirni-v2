@@ -171,6 +171,7 @@ function goPage(id, el) {
   if (id === 'settings')    loadCfgForm();
   if (id === 'botusers')    loadBotUsers(1);
   if (id === 'bannedusers') loadBannedUsers();
+  if (id === 'wablocklist') loadWaBlocklist();
   if (id === 'botdetails')  loadBotDetailsPage();
 
   if (id === 'inbox')       loadInbox();
@@ -2761,6 +2762,171 @@ async function quickBanAction(isBan) {
   const botPhone = botSelect && botSelect.value !== 'all' ? botSelect.value : '';
   await toggleUserBanAction(phone, isBan, botPhone);
   if (phoneInp) phoneInp.value = '';
+}
+
+// ── WhatsApp Blocklist Management (Live Fetch + Photo + Name + Unblock) ───────
+let allWaBlockedList = [];
+let activeWaBlockBotPhone = '';
+
+function escapeHtmlAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatWaPhoneDisplay(phone) {
+  const d = String(phone || '').replace(/[^0-9]/g, '');
+  if (!d) return '';
+  if (d.startsWith('212') && d.length === 12) {
+    return `+212 ${d.slice(3, 6)}-${d.slice(6)}`;
+  }
+  return `+${d}`;
+}
+
+async function loadWaBlocklist() {
+  const wrap = document.getElementById('wa-blocklist-wrap');
+  const botSelect = document.getElementById('wa-block-bot-select');
+  const cntBadge = document.getElementById('stat-wablock-cnt');
+  if (!wrap) return;
+
+  wrap.innerHTML = '<div class="sw"><div class="sp"></div><div style="margin-top:8px;font-size:12px;color:var(--text2)">جاري جلب قائمة البلوك وصور واتساب...</div></div>';
+  const selectedBot = botSelect ? botSelect.value : '';
+
+  try {
+    const q = selectedBot ? `?phone=${encodeURIComponent(selectedBot)}` : '';
+    const res = await fetch(`/api/wa-blocklist${q}`);
+    const data = await res.json();
+
+    if (botSelect && Array.isArray(data.bots) && data.bots.length > 0) {
+      const targetVal = selectedBot || data.phone || data.bots[0].phone_number;
+      botSelect.innerHTML = data.bots.map(b => {
+        const icon = b.connected ? '🟢' : '⚪';
+        return `<option value="${b.phone_number}" ${b.phone_number === targetVal ? 'selected' : ''}>${icon} +${b.phone_number}</option>`;
+      }).join('');
+    }
+
+    activeWaBlockBotPhone = data.phone || selectedBot || '';
+    if (!data.success) {
+      allWaBlockedList = [];
+      if (cntBadge) cntBadge.textContent = '📵 المبلوكين: 0';
+      wrap.innerHTML = `<div class="sbar error">❌ ${escapeHtmlAttr(data.error || 'تعذر الاتصال بالبوت')}</div>`;
+      return;
+    }
+
+    allWaBlockedList = Array.isArray(data.items) ? data.items : [];
+    if (cntBadge) {
+      cntBadge.textContent = `📵 المبلوكين: ${data.total ?? allWaBlockedList.length}`;
+    }
+
+    const searchInp = document.getElementById('wa-block-search-inp');
+    if (searchInp && searchInp.value.trim()) {
+      searchWaBlocklist(searchInp.value);
+    } else {
+      renderWaBlocklist(allWaBlockedList);
+    }
+  } catch (err) {
+    wrap.innerHTML = `<div class="sbar error">❌ خطأ في تحميل قائمة البلوك: ${escapeHtmlAttr(err.message)}</div>`;
+  }
+}
+
+function searchWaBlocklist(query) {
+  const q = (query || '').toLowerCase().trim();
+  if (!q) return renderWaBlocklist(allWaBlockedList);
+  const digitsQ = q.replace(/[^\d]/g, '');
+  const filtered = allWaBlockedList.filter(u =>
+    (u.name || '').toLowerCase().includes(q) ||
+    (digitsQ && (u.phone || '').includes(digitsQ)) ||
+    (u.jid || '').toLowerCase().includes(q)
+  );
+  renderWaBlocklist(filtered);
+}
+
+function renderWaBlocklist(list) {
+  const wrap = document.getElementById('wa-blocklist-wrap');
+  if (!wrap) return;
+  if (!list || list.length === 0) {
+    wrap.innerHTML = '<div class="sbar ok">✅ لا يوجد أي شخص محظور حالياً في قائمة البلوك ديال هاد البوت!</div>';
+    return;
+  }
+
+  wrap.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px;">
+      ${list.map((u) => {
+        const cleanPhone = String(u.phone || '').replace(/[^0-9]/g, '');
+        const dispPhone = formatWaPhoneDisplay(cleanPhone) || u.jid;
+        const dispName = (u.name && u.name.trim()) ? u.name.trim() : 'بدون اسم مسجل';
+        const fallbackAv = `https://ui-avatars.com/api/?name=${encodeURIComponent(dispName !== 'بدون اسم مسجل' ? dispName : (cleanPhone || 'WA'))}&background=1e293b&color=f8fafc&size=128`;
+        const avatarSrc = u.avatar || fallbackAv;
+        const rawTarget = String(u.jid || u.rawJid || cleanPhone);
+        const label = dispName !== 'بدون اسم مسجل' ? `${dispName} (${dispPhone})` : dispPhone;
+
+        return `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.03);border:1px solid var(--border);">
+            <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1;">
+              <img src="${escapeHtmlAttr(avatarSrc)}" alt="${escapeHtmlAttr(cleanPhone)}" onerror="this.onerror=null;this.src='${escapeHtmlAttr(fallbackAv)}'" style="width:48px;height:48px;border-radius:50%;object-fit:cover;border:2px solid rgba(239,68,68,0.5);flex-shrink:0;background:#0f172a;" />
+              <div style="min-width:0;flex:1;">
+                <div style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text1);">${escapeHtmlAttr(dispName)}</div>
+                <div class="ltr" style="font-family:monospace;font-size:12px;color:var(--text2);direction:ltr;text-align:right;margin-top:2px;">${escapeHtmlAttr(dispPhone)}</div>
+              </div>
+            </div>
+            <button class="btn btn-g sm wa-unblock-btn" data-target="${escapeHtmlAttr(rawTarget)}" data-label="${escapeHtmlAttr(label)}" style="flex-shrink:0;white-space:nowrap;" onclick="toggleWaBlockStatus(this.dataset.target, 'unblock', this.dataset.label)">
+              <i class="fas fa-unlock"></i> فك البلوك
+            </button>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+async function toggleWaBlockStatus(target, action, displayLabel) {
+  const isBlock = action === 'block';
+  const confirmed = await showConfirm({
+    title: isBlock ? 'تأكيد البلوك في واتساب' : 'تأكيد فك البلوك في واتساب',
+    text: isBlock
+      ? `هل تريد حظر "${displayLabel || target}" مباشرة على واتساب؟`
+      : `هل تريد إزالة البلوك عن "${displayLabel || target}" في واتساب؟`,
+    confirmText: isBlock ? '🚫 بلوك' : '🟢 فك البلوك',
+    confirmClass: isBlock ? 'btn-danger' : 'btn-g',
+    icon: isBlock ? '🚫' : '🔓'
+  });
+  if (!confirmed) return;
+
+  const botSelect = document.getElementById('wa-block-bot-select');
+  const botPhone = (botSelect?.value || activeWaBlockBotPhone || '').trim();
+
+  try {
+    toast(isBlock ? '⏳ جاري تطبيق البلوك في واتساب...' : '⏳ جاري فك البلوك في واتساب...', 'inf');
+    const res = await fetch('/api/wa-blocklist/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bot_phone: botPhone, target, action })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'فشلت العملية');
+    }
+
+    toast(
+      isBlock ? `🚫 تم بلوك ${escapeHtmlAttr(displayLabel || target)} في واتساب بنجاح` : `✅ تم فك البلوك عن ${escapeHtmlAttr(displayLabel || target)} في واتساب بنجاح`,
+      'ok'
+    );
+    await loadWaBlocklist();
+  } catch (err) {
+    toast('❌ خطأ: ' + escapeHtmlAttr(err.message), 'err');
+  }
+}
+
+async function quickWaBlockAction(action) {
+  const inp = document.getElementById('wa-quick-block-phone');
+  if (!inp) return;
+  const val = inp.value.trim();
+  if (!val) return toast('⚠️ أدخل رقم الهاتف أولاً', 'warn');
+  await toggleWaBlockStatus(val, action, val);
+  inp.value = '';
 }
 
 async function toggleUserBanAction(phone, isBan, botPhone = '') {

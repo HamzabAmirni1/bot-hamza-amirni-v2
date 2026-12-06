@@ -1552,6 +1552,117 @@ ${reply_text}
         return;
       }
 
+      // ── GET /api/wa-blocklist — Fetch live WhatsApp blocked contacts with photo, phone & name ──
+      if (endpoint === 'wa-blocklist' && req.method === 'GET') {
+        try {
+          const reqUrl = new URL(req.url, 'http://localhost');
+          const requestedPhone = (reqUrl.searchParams.get('phone') || '').replace(/[^0-9]/g, '');
+
+          const connectedBots = [];
+          for (const [p, info] of workersMap.entries()) {
+            if (info?.worker) connectedBots.push({ phone_number: p, connected: !!info.connected });
+          }
+
+          let targetInfo = requestedPhone ? workersMap.get(requestedPhone) : null;
+          if (!targetInfo || !targetInfo.worker) {
+            targetInfo = Array.from(workersMap.values()).find(w => w?.worker && w.connected) ||
+                         Array.from(workersMap.values()).find(w => w?.worker) || null;
+          }
+
+          if (!targetInfo || !targetInfo.worker) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'لا يوجد أي بوت متصل حالياً لجلب قائمة البلوك', bots: connectedBots, items: [] }));
+            return;
+          }
+
+          const workerRes = await requestFromWorker(
+            targetInfo.worker,
+            { type: 'fetch_wa_blocklist', phone: targetInfo.phone },
+            25000
+          );
+
+          if (!workerRes?.ok) {
+            throw new Error(workerRes?.error || 'تعذر جلب قائمة البلوك من واتساب');
+          }
+
+          const items = Array.isArray(workerRes.items) ? workerRes.items : [];
+          // Enrich missing contact names from bot_users in Supabase
+          if (items.some(x => !x.name)) {
+            try {
+              const uRes = await fetch(`${SB_URL}/rest/v1/bot_users?select=phone_number,jid,name&limit=1000`, {
+                headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY },
+                signal: AbortSignal.timeout(5000)
+              });
+              if (uRes.ok) {
+                const uRows = await uRes.json();
+                if (Array.isArray(uRows)) {
+                  const nameByPhone = new Map();
+                  for (const u of uRows) {
+                    const p = String(u.phone_number || u.jid || '').split('@')[0].replace(/[^0-9]/g, '');
+                    if (p && u.name && u.name !== p) nameByPhone.set(p, u.name);
+                  }
+                  for (const item of items) {
+                    if (!item.name && item.phone && nameByPhone.has(item.phone)) {
+                      item.name = nameByPhone.get(item.phone);
+                    }
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            success: true,
+            phone: targetInfo.phone,
+            total: workerRes.total ?? items.length,
+            bots: connectedBots,
+            items
+          }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: err.message, items: [] }));
+        }
+        return;
+      }
+
+      // ── POST /api/wa-blocklist/action — Block or unblock a contact directly on WhatsApp ──
+      if (endpoint === 'wa-blocklist/action' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => { body += chunk; });
+        req.on('end', async () => {
+          try {
+            const { bot_phone, target, action } = JSON.parse(body || '{}');
+            if (!target) throw new Error('رقم الهاتف أو المعرف مطلوب');
+            const act = action === 'block' ? 'block' : 'unblock';
+            const cleanBot = String(bot_phone || '').replace(/[^0-9]/g, '');
+            const targetInfo = (cleanBot && workersMap.get(cleanBot)) ||
+                               Array.from(workersMap.values()).find(w => w?.worker && w.connected) ||
+                               Array.from(workersMap.values()).find(w => w?.worker);
+
+            if (!targetInfo || !targetInfo.worker) {
+              throw new Error('البوت غير متصل حالياً لتنفيذ العملية');
+            }
+
+            const workerRes = await requestFromWorker(
+              targetInfo.worker,
+              { type: 'update_wa_block_status', phone: targetInfo.phone, targetJid: target, action: act },
+              15000
+            );
+            if (!workerRes?.ok) {
+              throw new Error(workerRes?.error || 'فشل تحديث حالة البلوك في واتساب');
+            }
+
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, phone: targetInfo.phone, targetJid: workerRes.targetJid, action: act }));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: err.message }));
+          }
+        });
+        return;
+      }
+
       // ── GET /api/bot-details — Get stats, users, and inbox specific to a single bot ──
       if (endpoint === 'bot-details' && req.method === 'GET') {
         try {
@@ -2308,6 +2419,25 @@ const rl = readline.createInterface(process.stdin, process.stdout);
 
 // ── Multi-Bot Engine: Active Workers Map (phone -> WorkerInfo) ─────────────────
 const workersMap = new Map();
+const pendingWorkerRequests = new Map();
+
+function requestFromWorker(worker, payload, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    const requestId = 'req_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+    const timer = setTimeout(() => {
+      pendingWorkerRequests.delete(requestId);
+      reject(new Error('انتهت مهلة استجابة البوت'));
+    }, timeoutMs);
+    pendingWorkerRequests.set(requestId, { resolve, reject, timer });
+    try {
+      worker.postMessage({ ...payload, requestId });
+    } catch (err) {
+      clearTimeout(timer);
+      pendingWorkerRequests.delete(requestId);
+      reject(err);
+    }
+  });
+}
 
 // ── Leaderboard (Top Active Users) Tracking ──
 const leaderboardMap = new Map();
@@ -2573,6 +2703,15 @@ function startBotWorker(phone, isManual = false) {
 
   w.on('message', (msg) => {
     botInfo.lastActivity = Date.now();
+    if ((msg?.type === 'wa_blocklist_result' || msg?.type === 'wa_block_update_result') && msg.requestId) {
+      const pending = pendingWorkerRequests.get(msg.requestId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingWorkerRequests.delete(msg.requestId);
+        pending.resolve(msg);
+      }
+      return;
+    }
     if (msg?.type === 'pong') {
       botInfo.lastPong = Date.now();
       botInfo.wsReady = (typeof msg.wsReady === 'number') ? msg.wsReady : botInfo.wsReady;
