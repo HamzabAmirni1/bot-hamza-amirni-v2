@@ -746,7 +746,9 @@ ${reply_text}
             const payload = JSON.parse(body);
             const rawPhone = payload.phone_number || payload.pairingNumber;
             if (!rawPhone) throw new Error('رقم الهاتف مطلوب');
-            const cleanPhone = rawPhone.toString().replace(/[^0-9]/g, '');
+            let cleanPhone = rawPhone.toString().replace(/[^0-9]/g, '');
+            if (cleanPhone.startsWith('00')) cleanPhone = cleanPhone.slice(2);
+            if (/^0[5-7]\d{8}$/.test(cleanPhone)) cleanPhone = '212' + cleanPhone.slice(1);
 
             // 1. Stop worker for cleanPhone if already running
             stopBotWorker(cleanPhone);
@@ -2718,6 +2720,9 @@ function startBotWorker(phone, isManual = false) {
       botInfo.isConn = (typeof msg.isConnected === 'boolean') ? msg.isConnected : botInfo.isConn;
       if (msg.wsReady === 1 || msg.isConnected) {
         botInfo.lastHealthyWs = Date.now();
+      }
+      // ONLY mark connected & backup once worker reports authenticated registered state (not mere WS open during pairing)
+      if (msg.isConnected === true) {
         markConnectedAndBackup();
       }
     } else if (msg?.type === 'track_user_usage' && msg.phone) {
@@ -2937,6 +2942,11 @@ async function restoreAllSessions() {
           console.log(`⚠️ Skipping +${cleanP}: session_data too small (${buffer.length} bytes), needs re-pairing.`);
           continue;
         }
+        const rawStr = buffer.toString('utf8');
+        if (rawStr.includes('"registered":false') && !rawStr.includes('"registered":true')) {
+          console.log(`⚠️ Skipping +${cleanP}: saved session is unpaired (registered=false), needs re-pairing.`);
+          continue;
+        }
         if (buffer.length > 1000) {
           const targetDir = getBotSessionDir(cleanP);
           const targetDb = getBotDbPath(cleanP);
@@ -3016,9 +3026,14 @@ async function backupSessionForPhone(phone, force = false) {
     }
 
     const content = readFileSync(phoneDbPath);
-    // Reject sessions that are clearly empty (≤ 4096 bytes = empty SQLite shell with no creds)
+    // Reject sessions that are clearly empty (≤ 4096 bytes) or still unpaired (registered:false)
     if (content.length <= 4096) {
       console.log(`⚠️ Session for +${clean} is too small (${content.length} bytes) — skipping backup to avoid overwriting valid session.`);
+      return;
+    }
+    const contentStr = content.toString('utf8');
+    if (contentStr.includes('"registered":false') && !contentStr.includes('"registered":true')) {
+      console.log(`⚠️ Session for +${clean} is not yet paired (registered=false) — skipping Supabase backup.`);
       return;
     }
 
@@ -3429,10 +3444,13 @@ function startAntiCrashWatchdog() {
               const sB64 = sRows?.[0]?.session_data;
               if (!sB64) continue;
               const buffer = Buffer.from(sB64, 'base64');
-              if (buffer.length > 1000) {
+              const rawStr = buffer.toString('utf8');
+              if (buffer.length > 4096 && (!rawStr.includes('"registered":false') || rawStr.includes('"registered":true'))) {
                 mkdirSync(getBotSessionDir(cleanP), { recursive: true });
                 writeFileSync(targetDb, buffer);
                 console.log(`✅ [Watchdog] Restored session files before resurrecting +${cleanP}`);
+              } else {
+                continue;
               }
             } catch (_) {}
           }
@@ -3461,10 +3479,15 @@ function startAntiCrashWatchdog() {
         }
       }
 
-      // Proactive RAM check & Garbage Collection only when heap > 85MB
+      // Proactive RAM check & Garbage Collection across master + workers on 512MB Koyeb
       const mem = process.memoryUsage();
-      if (mem.heapUsed > 85 * 1024 * 1024 && typeof global.gc === 'function') {
+      if ((mem.heapUsed > 75 * 1024 * 1024 || mem.rss > 350 * 1024 * 1024) && typeof global.gc === 'function') {
         global.gc();
+      }
+      if (mem.rss > 340 * 1024 * 1024) {
+        for (const [, info] of workersMap.entries()) {
+          try { info.worker?.postMessage({ type: 'run_gc' }); } catch (_) {}
+        }
       }
     } catch (_) {}
   }, 3 * 60 * 1000);

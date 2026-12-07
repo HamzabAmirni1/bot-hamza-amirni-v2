@@ -276,17 +276,22 @@ if (parentPort && !global.__parentPortListenerAdded) {
 							error: err?.message || String(err)
 						});
 					}
+				} else if (msg.type === 'run_gc') {
+					if (typeof global.gc === 'function') {
+						try { global.gc(); } catch (_) {}
+					}
 				} else if (msg.type === 'ping') {
-					// Heartbeat Watchdog response: reports real WhatsApp connection state
+					// Heartbeat Watchdog response: reports real authenticated WhatsApp connection state
 					if (parentPort) {
 						const sock = global.conn;
 						const wsReady = sock?.ws?.readyState;
-						const isConn = !!(sock?.user?.id || sock?.user?.jid);
+						const isRegistered = Boolean(sock?.authState?.creds?.registered);
+						const isConn = !!(sock?.user?.id || sock?.user?.jid) && isRegistered;
 						parentPort.postMessage({
 							type: 'pong',
 							timestamp: Date.now(),
 							wsReady: (typeof wsReady === 'number') ? wsReady : (global.__wsConnected ? 1 : 0),
-							isConnected: isConn || global.__wsConnected || false,
+							isConnected: isConn,
 							lastActivity: global.__lastMsgReceived || Date.now()
 						});
 					}
