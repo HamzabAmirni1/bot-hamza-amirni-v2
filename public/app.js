@@ -225,7 +225,7 @@ async function loadStats() {
     if (data.phone) {
       if (phoneVal) {
         const phoneList = String(data.phone).split(',').map(p => p.trim().replace(/^\++/, '')).filter(Boolean);
-        phoneVal.innerHTML = phoneList.map(p => `<a href="https://wa.me/${p}" target="_blank" style="color:#25d366;text-decoration:none;font-weight:700;margin:0 3px;" title="تحدث مع البوت +${p} في واتساب">+${p} <i class="fab fa-whatsapp"></i></a>`).join(' • ');
+        phoneVal.innerHTML = phoneList.map(p => `<a href="https://wa.me/${p}" target="_blank" style="color:#25d366;text-decoration:none;font-weight:700;margin:0 3px;display:inline-flex;align-items:center;gap:6px;" title="تحدث مع البوت +${p} في واتساب"><img class="topbar-bot-ava" src="/api/bot-profile-picture?phone=${p}&t=${_avatarCacheBust}" alt="" /><span>+${p}</span> <i class="fab fa-whatsapp"></i></a>`).join(' • ');
       }
       if (phoneBox) phoneBox.style.display = 'block';
     }
@@ -480,12 +480,12 @@ async function loadBotStatus() {
           <div class="bcp-header">
             <div class="bcp-info-group">
               <div class="bot-ava">
-                🤖
+                <img src="/api/bot-profile-picture?phone=${phone}&refresh=1&t=${_avatarCacheBust}" alt="+${phone}" />
                 <div class="dot ${dotClass}" style="${dotStyle}"></div>
               </div>
               <div class="bcp-details">
-                <div class="bcp-name">bot amirni hamza</div>
-                <div class="bcp-phone mono">+${phone}</div>
+                <div class="bcp-name">${escapeHtmlAttr(bot.name || 'bot amirni hamza')}</div>
+                <div class="bcp-phone mono"><a href="https://wa.me/${phone}" target="_blank" style="color:inherit;text-decoration:none">+${phone}</a></div>
               </div>
             </div>
             <div class="bcp-badge-wrap">
@@ -494,6 +494,9 @@ async function loadBotStatus() {
           </div>
           <div class="bcp-actions">
             ${vuBtn}
+            <button onclick="triggerQuickBotAvatarUpload('${phone}')" class="btn btn-b bcm-btn" title="تغيير صورة البروفايل في واتساب مباشرة">
+              <i class="fas fa-camera"></i> تغيير الصورة
+            </button>
             <button onclick="deleteSessionRow('${phone}')" class="btn btn-danger bcm-btn">
               <i class="fas fa-trash-alt"></i> مسح الجلسة
             </button>
@@ -657,13 +660,15 @@ async function loadBotMode() {
       if (admins.length === 0) {
         tableWrap.innerHTML = empty('fas fa-user-slash', 'لا يوجد مشرفون مسجلون حالياً فـ البوت');
       } else {
+        const adminNums = [];
         const rows = admins.map((jid, i) => {
-          const num = jid.split('@')[0];
+          const num = String(jid || '').split('@')[0].replace(/[^0-9]/g, '');
+          if (num) adminNums.push(num);
           return `
             <tr>
               <td>${i + 1}</td>
-              <td class="bold"><i class="fas fa-user-shield text-accent"></i> مشرف البوت</td>
-              <td class="mono font-bold text-accent">+${num}</td>
+              <td>${renderUserIdentityHtml(num, '', { size: 'sm', subtitle: '<span style="color:var(--green);font-size:11px"><i class="fas fa-user-shield"></i> مشرف البوت</span>', showPhone: false })}</td>
+              <td class="mono font-bold text-accent"><a href="https://wa.me/${num}" target="_blank" style="color:inherit;text-decoration:none">+${num}</a></td>
               <td><span class="badge b-g">🟢 أدمين نشط</span></td>
               <td>
                 <div style="display:flex;gap:6px">
@@ -685,7 +690,7 @@ async function loadBotMode() {
               <thead>
                 <tr>
                   <th>#</th>
-                  <th>الرتبة</th>
+                  <th>المشرف</th>
                   <th>رقم الهاتف</th>
                   <th>الحالة</th>
                   <th>إجراءات</th>
@@ -695,6 +700,7 @@ async function loadBotMode() {
             </table>
           </div>
         `;
+        enrichWaProfilesAsync(adminNums);
       }
     }
   } catch(e) {
@@ -978,7 +984,7 @@ async function loadAuth() {
 
     wrap.innerHTML = `
       <div class="ov-x-auto"><table class="tbl">
-      <thead><tr><th>الرقم</th><th>رمز الإقران</th><th>الحالة</th><th>🧠 AI Chatbot</th><th>🔕 Standby</th><th>آخر تحديث</th><th>إجراءات</th></tr></thead>
+      <thead><tr><th>البوت</th><th>رمز الإقران</th><th>الحالة</th><th>🧠 AI Chatbot</th><th>🔕 Standby</th><th>آخر تحديث</th><th>إجراءات</th></tr></thead>
       <tbody>
       ${list.map(s => {
         const phone = (s.phone_number || '').replace(/\D/g, '');
@@ -1001,8 +1007,8 @@ async function loadAuth() {
         const wlVal = s.whitelist_commands || '';
 
         return `<tr>
-          <td class="mono" style="font-weight:700">
-            ${phone ? `<a href="https://wa.me/${phone}" target="_blank" style="color:var(--accent,#25d366);text-decoration:none;display:inline-flex;align-items:center;gap:4px;" title="فتح الدردشة في واتساب">+${phone} <i class="fas fa-external-link-alt" style="font-size:10px;"></i></a>` : '—'}
+          <td>
+            ${phone ? renderUserIdentityHtml(phone, s.bot_name || '', { isBot: true, size: 'sm' }) : '—'}
           </td>
           <td><code class="badge b-g">${s.pairing_code||'—'}</code></td>
           <td><span class="badge ${badgeClass}">${statusText}</span></td>
@@ -1025,6 +1031,9 @@ async function loadAuth() {
           <td>
             <div style="display:flex;gap:6px;align-items:center;">
               ${phone ? `
+                <button class="btn btn-b sm" onclick="triggerQuickBotAvatarUpload('${phone}')" title="تغيير صورة هذا البوت في واتساب">
+                  <i class="fas fa-camera"></i>
+                </button>
                 <a href="https://wa.me/${phone}" target="_blank" class="btn btn-g sm" style="background:#25d366;color:#fff;border-color:#25d366;font-weight:700;display:inline-flex;align-items:center;gap:5px;text-decoration:none;padding:5px 10px;border-radius:8px;" title="تحدث مع هذا البوت مباشرة في واتساب">
                   <i class="fab fa-whatsapp"></i> واتساب
                 </a>
@@ -1038,6 +1047,7 @@ async function loadAuth() {
       }).join('')}
       </tbody>
     </table></div>`;
+    enrichWaProfilesAsync(list.map(s => (s.phone_number || '').replace(/\D/g, '')).filter(Boolean));
   } catch(e) {
     wrap.innerHTML = empty('fas fa-exclamation-circle', 'خطأ: ' + e.message);
   }
@@ -1097,7 +1107,7 @@ function renderBotUsers(list) {
 
         return `<tr>
           <td style="color:var(--text3)">${(currentUsersPage - 1) * 50 + i + 1}</td>
-          <td style="font-weight:700">${u.name || phone}</td>
+          <td>${renderUserIdentityHtml(phone, u.name || '', { size: 'sm', showPhone: false })}</td>
           <td><a href="https://wa.me/${phone}" target="_blank" class="mono text-accent" style="text-decoration:none">+${phone}</a></td>
           <td>${limBadge}</td>
           <td style="font-size:11px;color:var(--text2)">${first}</td>
@@ -1113,6 +1123,7 @@ function renderBotUsers(list) {
       }).join('')}
       </tbody>
     </table></div>`;
+  enrichWaProfilesAsync(list.filter(u => !u.name || u.name === u.phone_number).map(u => u.phone_number || u.jid?.split('@')[0]).filter(Boolean));
 }
 
 function renderUsersPagination(total, page, limit) {
@@ -1755,7 +1766,7 @@ function onTargetBotSelectChange(phone) {
   const cleanP = String(phone || '').replace(/[^0-9]/g, '');
   const img = document.getElementById('bot-avatar-preview');
   if (img && cleanP) {
-    img.src = `/api/bot-profile-picture?phone=${cleanP}&t=${Date.now()}`;
+    img.src = `/api/bot-profile-picture?phone=${cleanP}&refresh=1&t=${Date.now()}`;
   }
 }
 
@@ -1820,12 +1831,15 @@ async function uploadBotProfilePicture() {
 
     const data = await res.json();
     if (res.ok && data.success) {
+      _avatarCacheBust = Date.now();
       toast(`✅ تم تحديث صورة بروفايل البوت +${selectedPhone} بنجاح!`, 'ok');
       if (status) {
         status.style.color = '#22c55e';
         status.innerHTML = `✅ تم تطبيق صورة البروفايل بنجاح على البوت +${selectedPhone} فقط وحفظها!`;
       }
       onTargetBotSelectChange(selectedPhone);
+      if (typeof loadStats === 'function') loadStats();
+      if (typeof loadBotStatus === 'function') loadBotStatus();
     } else {
       throw new Error(data.error || 'تعذر تحديث الصورة');
     }
@@ -2082,8 +2096,10 @@ async function loadOwners() {
     let html = `
       <div class="row-between" style="padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.08);">
         <div>
-          <div style="font-size:13px;font-weight:700;color:var(--text)">+${rootOwner}</div>
-          <div style="font-size:11px;color:#f59e0b"><i class="fas fa-crown"></i> المالك الأصلي (Root Owner) • تحكم مطلق</div>
+          ${renderUserIdentityHtml(rootOwner, '', {
+            subtitle: '<span style="font-size:11px;color:#f59e0b"><i class="fas fa-crown"></i> المالك الأصلي (Root Owner) • +' + rootOwner + '</span>',
+            showPhone: false
+          })}
         </div>
         <span class="badge b-g" style="font-size:11px;">رئيسي</span>
       </div>
@@ -2096,8 +2112,10 @@ async function loadOwners() {
       html += extraOwners.map(o => `
         <div class="row-between" style="padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.05);">
           <div>
-            <div style="font-size:13px;font-weight:600;color:var(--text)">+${o}</div>
-            <div style="font-size:11px;color:#f59e0b">👑 Bot Owner • صلاحيات كاملة بلا حدود</div>
+            ${renderUserIdentityHtml(o, '', {
+              subtitle: '<span style="font-size:11px;color:#f59e0b">👑 Bot Owner • +' + o + '</span>',
+              showPhone: false
+            })}
           </div>
           <button class="btn btn-danger sm" onclick="removeBotOwner('${o}')" title="حذف">
             <i class="fas fa-trash"></i>
@@ -2106,6 +2124,7 @@ async function loadOwners() {
       `).join('');
     }
     wrap.innerHTML = html;
+    enrichWaProfilesAsync([rootOwner, ...extraOwners]);
   } catch(e) {
     wrap.innerHTML = '<div class="sbar warn" style="font-size:12px;">⚠️ فشل تحميل المالكين</div>';
   }
@@ -2178,17 +2197,21 @@ async function loadAdmins() {
       wrap.innerHTML = '<div class="sbar info" style="font-size:12px;">لا يوجد مشرفون مضافون حالياً</div>';
       return;
     }
-    wrap.innerHTML = admins.map(a => `
+    const cleanAdmins = admins.map(a => String(a || '').split('@')[0].replace(/[^0-9]/g, '')).filter(Boolean);
+    wrap.innerHTML = cleanAdmins.map(a => `
       <div class="row-between" style="padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.05);">
         <div>
-          <div style="font-size:13px;font-weight:600;color:var(--text)">+${a}</div>
-          <div style="font-size:11px;color:var(--purple)">🛡️ Bot Admin • وضع Admin Mode فقط</div>
+          ${renderUserIdentityHtml(a, '', {
+            subtitle: '<span style="font-size:11px;color:var(--purple)">🛡️ Bot Admin • +' + a + '</span>',
+            showPhone: false
+          })}
         </div>
         <button class="btn btn-danger sm" onclick="removeBotAdmin('${a}')" title="حذف">
           <i class="fas fa-trash"></i>
         </button>
       </div>
     `).join('');
+    enrichWaProfilesAsync(cleanAdmins);
   } catch(e) {
     wrap.innerHTML = '<div class="sbar warn" style="font-size:12px;">⚠️ فشل تحميل المشرفين</div>';
   }
@@ -2368,13 +2391,21 @@ async function fetchBotDetail(phone) {
     if (d.error) throw new Error(d.error);
 
     // ── Stat Cards ──────────────────────────────────────────────
+    const avatarBoxEl = document.getElementById('bd-bot-avatar-box');
     const phoneEl = document.getElementById('bd-phone-val');
     const statusEl = document.getElementById('bd-status-badge');
     const usersEl = document.getElementById('bd-users-count');
     const msgsEl = document.getElementById('bd-msgs-count');
     const modeEl = document.getElementById('bd-mode-val');
 
-    if (phoneEl) phoneEl.innerHTML = `<span style="direction:ltr;unicode-bidi:embed;display:inline-block;">+${phone}</span>`;
+    if (avatarBoxEl) {
+      avatarBoxEl.innerHTML = `<img class="bd-bot-photo" src="/api/bot-profile-picture?phone=${encodeURIComponent(phone)}&refresh=1&t=${_avatarCacheBust}" alt="+${phone}" />`;
+    }
+    if (phoneEl) {
+      phoneEl.innerHTML = d.bot_name
+        ? `<div style="font-size:15px;font-weight:800;line-height:1.25;">${escapeHtmlAttr(d.bot_name)}</div><div style="direction:ltr;unicode-bidi:embed;font-size:12px;color:var(--green);font-family:monospace;">+${phone}</div>`
+        : `<span style="direction:ltr;unicode-bidi:embed;display:inline-block;">+${phone}</span>`;
+    }
     if (statusEl) statusEl.innerHTML = d.connected
       ? '<span style="color:#22c55e;font-weight:700;">🟢 متصل الآن</span>'
       : '<span style="color:#ef4444;font-weight:700;">🔴 غير متصل</span>';
@@ -2425,8 +2456,8 @@ async function fetchBotDetail(phone) {
             const replied = msg.replied;
             const botP = msg.bot_phone || phone;
             return `<div style="border:1px solid var(--bd);border-radius:12px;padding:12px;background:var(--bg2);">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <span style="font-weight:700;font-size:13px;color:var(--txt);">👤 ${msg.sender_name || msg.sender_phone || '—'}</span>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
+                ${renderUserIdentityHtml(msg.sender_phone || '', msg.sender_name || '', { size: 'sm', showPhone: Boolean(msg.sender_phone) })}
                 <span style="font-size:11px;color:var(--txt2);">${ts}</span>
               </div>
               <p style="margin:0 0 8px;font-size:13px;color:var(--txt2);line-height:1.6;">${msg.text || '—'}</p>
@@ -2466,8 +2497,8 @@ async function fetchBotDetail(phone) {
                 const num = u.phone_number || u.jid?.split('@')[0] || '—';
                 return `<tr style="border-bottom:1px solid var(--bd);transition:background 0.2s;" onmouseover="this.style.background='var(--bg2)'" onmouseout="this.style.background=''">
                   <td style="padding:10px 12px;color:var(--txt2);">${i+1}</td>
-                  <td style="padding:10px 12px;font-weight:600;">${u.name || '—'}</td>
-                  <td style="padding:10px 12px;direction:ltr;color:var(--accent);">+${num}</td>
+                  <td style="padding:10px 12px;">${renderUserIdentityHtml(num, u.name || '', { size: 'sm', showPhone: false })}</td>
+                  <td style="padding:10px 12px;direction:ltr;color:var(--accent);"><a href="https://wa.me/${num}" target="_blank" style="color:inherit;text-decoration:none">+${num}</a></td>
                   <td style="padding:10px 12px;color:var(--txt2);">${lastSeen}</td>
                   <td style="padding:10px 12px;text-align:center;">
                     <button class="btn sm" style="font-size:11px;" onclick="bdSendMsg('${num}','${phone}')"><i class="fas fa-paper-plane"></i> رسالة</button>
@@ -2477,6 +2508,7 @@ async function fetchBotDetail(phone) {
             </tbody>
           </table>
         </div>`;
+        enrichWaProfilesAsync(users.filter(u => !u.name || u.name === u.phone_number).map(u => u.phone_number || u.jid?.split('@')[0]).filter(Boolean), phone);
       }
     }
 
@@ -2726,14 +2758,11 @@ function renderBannedUsersTable(list) {
             <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
               <td style="padding:10px;color:var(--text2);">${i + 1}</td>
               <td style="padding:10px;font-weight:600;">
-                <div style="display:flex;align-items:center;gap:8px;">
-                  <span>${u.banned ? '🚫' : '👤'}</span>
-                  <span>${u.name || u.phone}</span>
-                </div>
+                ${renderUserIdentityHtml(u.phone, u.name || '', { size: 'sm', banned: Boolean(u.banned), showPhone: false })}
               </td>
-              <td style="padding:10px;direction:ltr;text-align:right;color:var(--sky);font-family:monospace;">+${u.phone}</td>
+              <td style="padding:10px;direction:ltr;text-align:right;color:var(--sky);font-family:monospace;"><a href="https://wa.me/${u.phone}" target="_blank" style="color:inherit;text-decoration:none">+${u.phone}</a></td>
               <td style="padding:10px;text-align:center;color:var(--text2);font-size:11px;">
-                ${u.bot_phone ? `📱 +${u.bot_phone}` : '🌐 عام'}
+                ${u.bot_phone ? renderBotMiniChipHtml(u.bot_phone) : '🌐 عام'}
               </td>
               <td style="padding:10px;text-align:center;">
                 ${u.banned 
@@ -2775,6 +2804,104 @@ function escapeHtmlAttr(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+let _avatarCacheBust = Date.now();
+
+function renderUserIdentityHtml(phone, name, opts = {}) {
+  const cleanPhone = String(phone || '').replace(/[^0-9]/g, '');
+  const displayPhone = cleanPhone ? `+${cleanPhone}` : '—';
+  const rawName = String(name || '').trim();
+  const displayName = (rawName && rawName !== cleanPhone && rawName !== displayPhone) ? rawName : (displayPhone !== '—' ? displayPhone : '—');
+  const sizeClass = opts.size === 'sm' ? 'sm' : (opts.size === 'lg' ? 'lg' : '');
+  const ringClass = opts.banned ? 'banned' : '';
+  const src = opts.isBot
+    ? `/api/bot-profile-picture?phone=${cleanPhone}&t=${_avatarCacheBust}`
+    : `/api/wa-avatar?phone=${cleanPhone}&name=${encodeURIComponent(displayName)}&t=${_avatarCacheBust}`;
+  const subHtml = opts.subtitle
+    ? opts.subtitle
+    : (opts.showPhone !== false && cleanPhone
+        ? `<a href="https://wa.me/${cleanPhone}" target="_blank" class="u-id-phone">${displayPhone}</a>`
+        : '');
+
+  return `<div class="u-id-card">
+    <div class="u-ava-wrap ${sizeClass} ${ringClass}">
+      <img class="u-ava-img" src="${src}" loading="lazy" alt="" />
+    </div>
+    <div class="u-id-meta">
+      <div class="u-id-name" ${cleanPhone ? `data-wa-name="${cleanPhone}"` : ''}>${escapeHtmlAttr(displayName)}</div>
+      ${subHtml}
+    </div>
+  </div>`;
+}
+
+function renderBotMiniChipHtml(botPhone) {
+  const cleanBot = String(botPhone || '').replace(/[^0-9]/g, '');
+  if (!cleanBot) return '—';
+  return `<a href="https://wa.me/${cleanBot}" target="_blank" class="bot-chip-mini" title="البوت +${cleanBot}">
+    <img src="/api/bot-profile-picture?phone=${cleanBot}&t=${_avatarCacheBust}" loading="lazy" alt="" />
+    <span>+${cleanBot}</span>
+  </a>`;
+}
+
+async function enrichWaProfilesAsync(phones = [], botPhone = '') {
+  const targets = [...new Set((phones || []).map(p => String(p || '').replace(/[^0-9]/g, '')).filter(p => p.length >= 6))].slice(0, 50);
+  if (!targets.length) return;
+  try {
+    const res = await fetch('/api/wa-profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targets, botPhone })
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const profiles = data?.profiles || {};
+    for (const [p, prof] of Object.entries(profiles)) {
+      if (!prof?.name) continue;
+      document.querySelectorAll(`[data-wa-name="${p}"]`).forEach(el => {
+        const cur = (el.textContent || '').trim();
+        if (!cur || cur === `+${p}` || cur === p || cur === '—' || cur === 'bot amirni hamza') {
+          el.textContent = prof.name;
+        }
+      });
+    }
+  } catch (_) {}
+}
+
+function triggerQuickBotAvatarUpload(phone) {
+  const cleanP = String(phone || '').replace(/[^0-9]/g, '');
+  if (!cleanP) return;
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/*';
+  inp.onchange = async (e) => {
+    const file = e.target?.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      try {
+        toast(`⏳ جاري تحديث صورة بروفايل +${cleanP} في واتساب...`, 'info');
+        const res = await fetch('/api/bot-profile-picture', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: cleanP, image: ev.target.result })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'فشل التحديث');
+        _avatarCacheBust = Date.now();
+        toast(`✅ تم تغيير صورة واتساب البوت +${cleanP} بنجاح!`, 'ok');
+        loadBotStatus();
+        loadAuth();
+        loadStats();
+        const sel = document.getElementById('bot-avatar-target-select');
+        if (sel && sel.value === cleanP) onTargetBotSelectChange(cleanP);
+      } catch (err) {
+        toast('❌ فشل تغيير الصورة: ' + err.message, 'err');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+  inp.click();
 }
 
 function formatWaPhoneDisplay(phone) {
@@ -3001,13 +3128,13 @@ async function loadLeaderboard() {
             ? `<span style="font-size:18px">${medals[i]}</span> <strong style="color:#eab308">#${i + 1}</strong>`
             : `<span style="color:var(--text3);font-weight:700">#${i + 1}</span>`;
           const pct = Math.max(4, Math.round(((u.count || 0) / maxCount) * 100));
-          const safeName = String(u.name || u.phone || '—').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const cleanPhone = String(u.phone || '').replace(/[^0-9]/g, '');
           const last = u.last_seen ? new Date(u.last_seen).toLocaleString('ar', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '—';
           return `<tr>
             <td>${rankBadge}</td>
-            <td style="font-weight:700">${safeName}</td>
-            <td class="ltr" style="font-family:monospace;font-size:12px">+${u.phone}</td>
-            <td><span class="badge b-b" style="font-size:11px">${u.bot_phone ? '+' + u.bot_phone : '—'}</span></td>
+            <td>${renderUserIdentityHtml(cleanPhone, u.name || '', { size: 'sm', showPhone: false })}</td>
+            <td class="ltr" style="font-family:monospace;font-size:12px"><a href="https://wa.me/${cleanPhone}" target="_blank" style="color:var(--green);text-decoration:none">+${cleanPhone}</a></td>
+            <td>${u.bot_phone ? renderBotMiniChipHtml(u.bot_phone) : '—'}</td>
             <td style="min-width:140px">
               <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:800;margin-bottom:4px">
                 <span style="color:var(--green)">${u.count || 0}</span>

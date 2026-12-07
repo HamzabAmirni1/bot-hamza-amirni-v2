@@ -1094,17 +1094,25 @@ body.light .mobile-nav { background: rgba(255,255,255,0.97); }
 .bcm-btn { font-size: 12px; padding: 7px 14px; }
 
 .bot-ava {
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   background: linear-gradient(135deg, var(--green-dim), var(--blue-dim));
-  border-radius: 12px;
+  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 20px;
   position: relative;
   flex-shrink: 0;
-  border: 1px solid var(--border2);
+  border: 2px solid rgba(34, 197, 94, 0.45);
+  box-shadow: 0 0 14px rgba(34, 197, 94, 0.2);
+}
+.bot-ava img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
 }
 
 .dot {
@@ -2005,4 +2013,96 @@ body.light .toast.t-ok { color: #fff; }
   .inbox-chat-header { padding: 8px 10px; gap: 8px; }
   .inbox-chat-actions .topbar-btn { width: 28px; height: 28px; font-size: 12px; }
   .msg-bubble { max-width: 86%; font-size: 13px; }
+}
+
+/* ── Live WhatsApp Identity & Avatar Cells ──────────────────────────────── */
+.u-id-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.u-ava-wrap {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  padding: 2px;
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.7), rgba(56, 189, 248, 0.7));
+  flex-shrink: 0;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  position: relative;
+}
+.u-ava-wrap.sm { width: 28px; height: 28px; padding: 1.5px; }
+.u-ava-wrap.lg { width: 46px; height: 46px; }
+.u-ava-wrap.banned {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.85), rgba(245, 158, 11, 0.65));
+}
+.u-ava-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  background: var(--surface2);
+}
+.u-id-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.u-id-name {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 200px;
+}
+.u-id-sub,
+.u-id-phone {
+  font-family: monospace;
+  font-size: 11px;
+  color: var(--green);
+  direction: ltr;
+  unicode-bidi: embed;
+  text-align: right;
+  text-decoration: none;
+}
+.u-id-phone:hover { text-decoration: underline; }
+.bot-chip-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px 3px 5px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  font-family: monospace;
+  font-size: 11px;
+  color: var(--sky, #38bdf8);
+  direction: ltr;
+  text-decoration: none;
+}
+.bot-chip-mini img {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.topbar-bot-ava {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid rgba(34, 197, 94, 0.7);
+  vertical-align: middle;
+}
+.bd-bot-photo {
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  object-fit: cover;
+  display: block;
 }

@@ -1141,18 +1141,24 @@ ${reply_text}
       }
 
 
-      // ── GET /api/bot-status — return current bot state ──
+      // ── GET /api/bot-status — return current bot state + live WhatsApp name ──
       if (endpoint === 'bot-status') {
-        const statuses = [];
-        for (const [phone, info] of workersMap.entries()) {
+        const entries = Array.from(workersMap.entries());
+        const statuses = await Promise.all(entries.map(async ([phone, info]) => {
           const cleanPhone = String(phone).replace(/[^0-9]/g, '');
           const isDisabled = global[`BOT_DISABLED_COMMANDS_${cleanPhone}`] === true;
-          statuses.push({
+          let liveName = '';
+          if (info.connected && cleanPhone) {
+            const prof = await fetchLiveSelfProfile(cleanPhone, false, 1800).catch(() => null);
+            liveName = prof?.name || '';
+          }
+          return {
             phone: cleanPhone,
+            name: liveName,
             connected: !!info.connected,
             disabled: isDisabled
-          });
-        }
+          };
+        }));
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ bots: statuses }));
         return;
@@ -1243,25 +1249,38 @@ ${reply_text}
         return;
       }
 
-      // ── GET /api/bot-profile-picture — return current avatar image per bot ──
+      // ── GET /api/bot-profile-picture — return live WhatsApp avatar per bot ──
       if (endpoint === 'bot-profile-picture' && req.method === 'GET') {
         try {
           const urlObj = new URL(req.url, 'http://localhost');
           const phone = urlObj.searchParams.get('phone')?.replace(/[^0-9]/g, '');
-          if (phone && existsSync(`media/profiles/pp_${phone}.jpg`)) {
-            const buf = readFileSync(`media/profiles/pp_${phone}.jpg`);
-            res.writeHead(200, { 'Content-Type': 'image/jpeg' });
-            res.end(buf);
-            return;
+          const forceRefresh = urlObj.searchParams.get('refresh') === '1';
+
+          if (phone) {
+            const live = await fetchLiveSelfProfile(phone, forceRefresh, 4500).catch(() => null);
+            if (live?.buf && live.buf.length > 100) {
+              res.writeHead(200, {
+                'Content-Type': 'image/jpeg',
+                'Cache-Control': 'no-store, must-revalidate'
+              });
+              res.end(live.buf);
+              return;
+            }
+            if (existsSync(`media/profiles/pp_${phone}.jpg`)) {
+              const buf = readFileSync(`media/profiles/pp_${phone}.jpg`);
+              res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' });
+              res.end(buf);
+              return;
+            }
           }
           if (existsSync('media/bot_avatar.jpg')) {
             const buf = readFileSync('media/bot_avatar.jpg');
-            res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+            res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' });
             res.end(buf);
             return;
           }
-          res.writeHead(404, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'No avatar set' }));
+          res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+          res.end(svgInitialsAvatar('Bot', phone || ''));
         } catch (err) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: err.message }));
@@ -1304,6 +1323,16 @@ ${reply_text}
             // Save to disk ONLY for this specific bot (never touch menu.jpg or bot_avatar.jpg)
             if (!existsSync('media/profiles')) mkdirSync('media/profiles', { recursive: true });
             writeFileSync(`media/profiles/pp_${targetPhone}.jpg`, imgBuffer);
+
+            // Immediately refresh in-memory live avatar cache so all dashboard panels show the new image
+            const prevSelf = waSelfProfileCache.get(targetPhone);
+            setBoundedCache(waSelfProfileCache, targetPhone, {
+              name: prevSelf?.name || '',
+              avatarUrl: '',
+              buf: imgBuffer,
+              ts: Date.now()
+            }, 25);
+            waContactCache.delete(targetPhone);
 
             // Save to Supabase for this specific bot
             const b64 = imgBuffer.toString('base64');
@@ -1628,6 +1657,71 @@ ${reply_text}
         return;
       }
 
+      // ── GET /api/wa-avatar — Serve live WhatsApp profile photo (or clean SVG initials) for any user/bot ──
+      if (endpoint === 'wa-avatar' && req.method === 'GET') {
+        try {
+          const reqUrl = new URL(req.url, 'http://localhost');
+          const cleanPhone = (reqUrl.searchParams.get('phone') || '').replace(/[^0-9]/g, '');
+          const displayName = reqUrl.searchParams.get('name') || '';
+          const botPhone = (reqUrl.searchParams.get('bot') || '').replace(/[^0-9]/g, '');
+          const forceRefresh = reqUrl.searchParams.get('refresh') === '1';
+
+          if (!cleanPhone) {
+            res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=3600' });
+            res.end(svgInitialsAvatar(displayName || '?', ''));
+            return;
+          }
+
+          let imgBuf = null;
+          if (workersMap.has(cleanPhone)) {
+            const selfProf = await fetchLiveSelfProfile(cleanPhone, forceRefresh, 3500).catch(() => null);
+            imgBuf = selfProf?.buf || null;
+          }
+          if (!imgBuf) {
+            imgBuf = await fetchWaContactAvatarBytes(cleanPhone, botPhone, forceRefresh).catch(() => null);
+          }
+
+          if (imgBuf && imgBuf.length > 100) {
+            res.writeHead(200, {
+              'Content-Type': 'image/jpeg',
+              'Cache-Control': forceRefresh ? 'no-store' : 'public, max-age=300'
+            });
+            res.end(imgBuf);
+            return;
+          }
+
+          res.writeHead(200, {
+            'Content-Type': 'image/svg+xml',
+            'Cache-Control': 'public, max-age=180'
+          });
+          res.end(svgInitialsAvatar(displayName, cleanPhone));
+        } catch (err) {
+          res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+          res.end(svgInitialsAvatar('?', ''));
+        }
+        return;
+      }
+
+      // ── POST /api/wa-profiles — Batch resolve WhatsApp display names & avatar availability ──
+      if (endpoint === 'wa-profiles' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => { body += chunk; });
+        req.on('end', async () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            const targets = Array.isArray(parsed.targets) ? parsed.targets : [];
+            const botPhone = String(parsed.botPhone || '').replace(/[^0-9]/g, '');
+            const profiles = await fetchWaProfilesBatch(targets, botPhone);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, profiles }));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, profiles: {}, error: err.message }));
+          }
+        });
+        return;
+      }
+
       // ── POST /api/wa-blocklist/action — Block or unblock a contact directly on WhatsApp ──
       if (endpoint === 'wa-blocklist/action' && req.method === 'POST') {
         let body = '';
@@ -1715,12 +1809,14 @@ ${reply_text}
             }
           } catch (_) {}
 
-          // 4. Fetch bot mode
+          // 4. Fetch bot mode + live WhatsApp name
           const cfg = await getConfigsFromSupabase();
+          const liveSelf = isConnected ? await fetchLiveSelfProfile(phone, false, 1800).catch(() => null) : null;
 
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({
             phone: phone,
+            bot_name: liveSelf?.name || '',
             connected: isConnected,
             mode: cfg.bot_mode || 'private',
             total_users: userRows.length,
@@ -2441,6 +2537,193 @@ function requestFromWorker(worker, payload, timeoutMs = 15000) {
   });
 }
 
+// ── Bounded Live WhatsApp Profile & Avatar Caches (RAM-safe on 512MB) ──────────
+const waSelfProfileCache = new Map(); // cleanPhone -> { name, avatarUrl, buf, ts } (TTL 60s)
+const waContactCache = new Map();     // cleanPhone -> { name, avatarUrl, buf, ts } (TTL 10m / 4m miss)
+
+function setBoundedCache(map, key, val, maxEntries) {
+  if (map.has(key)) map.delete(key);
+  while (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+  map.set(key, val);
+}
+
+function getPreferredConnectedWorker(preferPhone = '') {
+  const clean = String(preferPhone || '').replace(/[^0-9]/g, '');
+  if (clean) {
+    const exact = workersMap.get(clean);
+    if (exact?.worker && exact.connected) return exact;
+  }
+  return Array.from(workersMap.values()).find(w => w?.worker && w.connected) || null;
+}
+
+async function downloadWaImageBytes(url) {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  try {
+    const resp = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(4500)
+    });
+    if (!resp.ok) return null;
+    const len = Number(resp.headers.get('content-length') || 0);
+    if (len > 2 * 1024 * 1024) return null;
+    const buf = Buffer.from(await resp.arrayBuffer());
+    return buf.length > 100 && buf.length <= 2 * 1024 * 1024 ? buf : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function svgInitialsAvatar(name = '', phone = '') {
+  const cleanName = String(name || '').trim();
+  const initialMatch = cleanName.match(/[\p{L}\p{N}]/u);
+  const label = initialMatch ? initialMatch[0].toUpperCase() : (phone ? String(phone).slice(-2) : '👤');
+  const palettes = [
+    ['#059669', '#0f766e'],
+    ['#2563eb', '#1d4ed8'],
+    ['#7c3aed', '#6d28d9'],
+    ['#0284c7', '#0369a1'],
+    ['#d97706', '#b45309'],
+    ['#db2777', '#be185d']
+  ];
+  let hash = 0;
+  const seed = String(phone || cleanName || 'bot');
+  for (let i = 0; i < seed.length; i++) hash = ((hash << 5) - hash) + seed.charCodeAt(i);
+  const [c1, c2] = palettes[Math.abs(hash) % palettes.length];
+  const safeLabel = label.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs><rect width="96" height="96" rx="48" fill="url(#g)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="38" font-weight="700">${safeLabel}</text></svg>`;
+}
+
+async function fetchLiveSelfProfile(cleanPhone, forceRefresh = false, timeoutMs = 4500) {
+  const phone = String(cleanPhone || '').replace(/[^0-9]/g, '');
+  if (!phone) return null;
+  const cached = waSelfProfileCache.get(phone);
+  if (!forceRefresh && cached && (Date.now() - cached.ts) < 60000) {
+    return cached;
+  }
+  const wInfo = workersMap.get(phone);
+  if (!wInfo?.worker || !wInfo.connected) {
+    return cached || null;
+  }
+  try {
+    const res = await requestFromWorker(wInfo.worker, { type: 'fetch_wa_self_profile', phone }, timeoutMs);
+    if (!res?.ok) return cached || null;
+    let buf = null;
+    if (res.avatar) {
+      buf = await downloadWaImageBytes(res.avatar);
+      if (buf) {
+        try {
+          if (!existsSync('media/profiles')) mkdirSync('media/profiles', { recursive: true });
+          writeFileSync(`media/profiles/pp_${phone}.jpg`, buf);
+        } catch (_) {}
+      }
+    }
+    const entry = {
+      name: res.name || cached?.name || '',
+      avatarUrl: res.avatar || '',
+      buf: buf || (existsSync(`media/profiles/pp_${phone}.jpg`) ? readFileSync(`media/profiles/pp_${phone}.jpg`) : null),
+      ts: Date.now()
+    };
+    setBoundedCache(waSelfProfileCache, phone, entry, 25);
+    return entry;
+  } catch (_) {
+    return cached || null;
+  }
+}
+
+async function fetchWaContactAvatarBytes(cleanPhone, botPhone = '', forceRefresh = false) {
+  const phone = String(cleanPhone || '').replace(/[^0-9]/g, '');
+  if (!phone) return null;
+  const cached = waContactCache.get(phone);
+  const ttl = cached?.buf ? 600000 : 240000;
+  if (!forceRefresh && cached && (Date.now() - cached.ts) < ttl) {
+    return cached.buf || null;
+  }
+
+  let avatarUrl = cached?.avatarUrl || '';
+  let name = cached?.name || '';
+  if (forceRefresh || !avatarUrl || !cached || (Date.now() - cached.ts) >= ttl) {
+    const wInfo = getPreferredConnectedWorker(botPhone);
+    if (wInfo?.worker) {
+      try {
+        const res = await requestFromWorker(
+          wInfo.worker,
+          { type: 'fetch_wa_profiles_batch', targets: [phone] },
+          4000
+        );
+        const p = Array.isArray(res?.profiles) ? res.profiles[0] : null;
+        if (p) {
+          avatarUrl = p.avatar || '';
+          name = p.name || name || '';
+        }
+      } catch (_) {}
+    }
+  }
+
+  const buf = avatarUrl ? await downloadWaImageBytes(avatarUrl) : null;
+  setBoundedCache(waContactCache, phone, { name, avatarUrl, buf, ts: Date.now() }, 250);
+  return buf;
+}
+
+async function fetchWaProfilesBatch(targets = [], botPhone = '') {
+  const cleanTargets = [...new Set(
+    (Array.isArray(targets) ? targets : [])
+      .map(t => String(t || '').split('@')[0].split(':')[0].replace(/[^0-9]/g, ''))
+      .filter(p => p.length >= 6)
+  )].slice(0, 60);
+
+  const result = {};
+  const toQuery = [];
+  const now = Date.now();
+
+  for (const p of cleanTargets) {
+    if (workersMap.has(p)) {
+      const selfCached = waSelfProfileCache.get(p);
+      if (selfCached && (now - selfCached.ts) < 60000) {
+        result[p] = { phone: p, name: selfCached.name || '', hasAvatar: !!(selfCached.buf || selfCached.avatarUrl) };
+        continue;
+      }
+    }
+    const c = waContactCache.get(p);
+    if (c && (now - c.ts) < 600000) {
+      result[p] = { phone: p, name: c.name || '', hasAvatar: !!(c.buf || c.avatarUrl) };
+    } else {
+      toQuery.push(p);
+    }
+  }
+
+  if (toQuery.length > 0) {
+    const wInfo = getPreferredConnectedWorker(botPhone);
+    if (wInfo?.worker) {
+      try {
+        const workerRes = await requestFromWorker(
+          wInfo.worker,
+          { type: 'fetch_wa_profiles_batch', targets: toQuery },
+          7000
+        );
+        const list = Array.isArray(workerRes?.profiles) ? workerRes.profiles : [];
+        for (const item of list) {
+          const p = String(item.phone || '').replace(/[^0-9]/g, '');
+          if (!p) continue;
+          const prev = waContactCache.get(p);
+          setBoundedCache(waContactCache, p, {
+            name: item.name || prev?.name || '',
+            avatarUrl: item.avatar || prev?.avatarUrl || '',
+            buf: prev?.buf || null,
+            ts: Date.now()
+          }, 250);
+          result[p] = { phone: p, name: item.name || '', hasAvatar: !!item.avatar };
+        }
+      } catch (_) {}
+    }
+  }
+
+  return result;
+}
+
 // ── Leaderboard (Top Active Users) Tracking ──
 const leaderboardMap = new Map();
 let leaderboardDirty = false;
@@ -2705,7 +2988,7 @@ function startBotWorker(phone, isManual = false) {
 
   w.on('message', (msg) => {
     botInfo.lastActivity = Date.now();
-    if ((msg?.type === 'wa_blocklist_result' || msg?.type === 'wa_block_update_result') && msg.requestId) {
+    if ((msg?.type === 'wa_blocklist_result' || msg?.type === 'wa_block_update_result' || msg?.type === 'wa_self_profile_result' || msg?.type === 'wa_profiles_batch_result') && msg.requestId) {
       const pending = pendingWorkerRequests.get(msg.requestId);
       if (pending) {
         clearTimeout(pending.timer);

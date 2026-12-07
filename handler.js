@@ -11,6 +11,48 @@ import { getSmartAIReply, isValidReply, cleanAIResponse, buildBotSystemPrompt } 
 // Listen for direct messages/broadcasts & config updates requested from Web Dashboard via worker.postMessage (registered ONCE)
 if (parentPort && !global.__parentPortListenerAdded) {
 	global.__parentPortListenerAdded = true;
+
+	/** Resolves a WhatsApp contact/user's phone, display name, and live profile picture URL. */
+	const resolveWaProfile = async (sock, rawJid, timeoutMs = 2500) => {
+		let jid = sock.decodeJid ? sock.decodeJid(rawJid) : String(rawJid || '');
+		if (jid.endsWith('@lid')) {
+			try {
+				if (typeof sock.getJid === 'function') {
+					const mapped = sock.getJid(jid);
+					if (mapped && !mapped.endsWith('@lid')) jid = mapped;
+				}
+				if (jid.endsWith('@lid') && sock.signalRepository?.lidMapping?.getPNForLID) {
+					const pn = await sock.signalRepository.lidMapping.getPNForLID(jid);
+					if (pn && !pn.endsWith('@lid')) jid = sock.decodeJid ? sock.decodeJid(pn) : pn;
+				}
+			} catch (_) {}
+		}
+		const phone = jid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
+		let name = '';
+		try {
+			const chatRec = sock.chats?.[jid] || sock.chats?.[rawJid];
+			const dbRec = global.db?.data?.users?.[jid] || global.db?.data?.users?.[rawJid];
+			name = chatRec?.name || chatRec?.notify || chatRec?.verifiedName || dbRec?.name || '';
+			if (!name && typeof sock.getName === 'function') {
+				const gn = await Promise.resolve(sock.getName(jid));
+				if (gn && gn !== phone && !gn.includes('@')) name = gn;
+			}
+		} catch (_) {}
+
+		let avatar = '';
+		try {
+			const ppUrl = await Promise.race([
+				sock.profilePictureUrl(jid, 'image'),
+				new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), timeoutMs))
+			]);
+			if (ppUrl && typeof ppUrl === 'string' && !ppUrl.includes('24fa902ead26340f3df2c.png')) {
+				avatar = ppUrl;
+			}
+		} catch (_) {}
+
+		return { jid, rawJid, phone: phone || jid.split('@')[0], name: name || '', avatar };
+	};
+
 	parentPort.on('message', async (msg) => {
 		try {
 			if (typeof msg === 'object' && msg) {
@@ -173,48 +215,8 @@ if (parentPort && !global.__parentPortListenerAdded) {
 						const items = [];
 						const maxFetch = list.slice(0, 120);
 
-						async function resolveBlockedEntry(rawJid) {
-							let jid = sock.decodeJid ? sock.decodeJid(rawJid) : String(rawJid || '');
-							if (jid.endsWith('@lid')) {
-								try {
-									if (typeof sock.getJid === 'function') {
-										const mapped = sock.getJid(jid);
-										if (mapped && !mapped.endsWith('@lid')) jid = mapped;
-									}
-									if (jid.endsWith('@lid') && sock.signalRepository?.lidMapping?.getPNForLID) {
-										const pn = await sock.signalRepository.lidMapping.getPNForLID(jid);
-										if (pn && !pn.endsWith('@lid')) jid = sock.decodeJid ? sock.decodeJid(pn) : pn;
-									}
-								} catch (_) {}
-							}
-							const phone = jid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
-							let name = '';
-							try {
-								const chatRec = sock.chats?.[jid] || sock.chats?.[rawJid];
-								const dbRec = global.db?.data?.users?.[jid] || global.db?.data?.users?.[rawJid];
-								name = chatRec?.name || chatRec?.notify || chatRec?.verifiedName || dbRec?.name || '';
-								if (!name && typeof sock.getName === 'function') {
-									const gn = await Promise.resolve(sock.getName(jid));
-									if (gn && gn !== phone && !gn.includes('@')) name = gn;
-								}
-							} catch (_) {}
-
-							let avatar = '';
-							try {
-								const ppUrl = await Promise.race([
-									sock.profilePictureUrl(jid, 'image'),
-									new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3500))
-								]);
-								if (ppUrl && typeof ppUrl === 'string' && !ppUrl.includes('24fa902ead26340f3df2c.png')) {
-									avatar = ppUrl;
-								}
-							} catch (_) {}
-
-							return { jid, rawJid, phone: phone || jid.split('@')[0], name: name || '', avatar };
-						}
-
 						for (let i = 0; i < maxFetch.length; i += 8) {
-							const batch = await Promise.all(maxFetch.slice(i, i + 8).map(resolveBlockedEntry));
+							const batch = await Promise.all(maxFetch.slice(i, i + 8).map(j => resolveWaProfile(sock, j, 3500)));
 							items.push(...batch);
 						}
 
@@ -270,6 +272,70 @@ if (parentPort && !global.__parentPortListenerAdded) {
 					} catch (err) {
 						parentPort?.postMessage({
 							type: 'wa_block_update_result',
+							requestId: msg.requestId,
+							phone: currentPhone,
+							ok: false,
+							error: err?.message || String(err)
+						});
+					}
+				} else if (msg.type === 'fetch_wa_self_profile') {
+					const sock = global.conn;
+					const currentPhone = (sock?.user?.id || sock?.user?.jid || '').split(':')[0].split('@')[0].replace(/[^0-9]/g, '');
+					if (msg.phone && currentPhone && String(msg.phone).replace(/[^0-9]/g, '') !== currentPhone) return;
+					try {
+						if (!sock || !(sock.user?.id || sock.user?.jid)) {
+							throw new Error('WhatsApp socket not connected');
+						}
+						const selfJid = currentPhone ? `${currentPhone}@s.whatsapp.net` : (sock.user?.id || sock.user?.jid);
+						const profile = await resolveWaProfile(sock, selfJid, 3000);
+						const liveName = sock.user?.name || sock.user?.verifiedName || profile.name || global.namebot || '';
+						parentPort?.postMessage({
+							type: 'wa_self_profile_result',
+							requestId: msg.requestId,
+							phone: currentPhone,
+							ok: true,
+							name: liveName,
+							avatar: profile.avatar || ''
+						});
+					} catch (err) {
+						parentPort?.postMessage({
+							type: 'wa_self_profile_result',
+							requestId: msg.requestId,
+							phone: currentPhone,
+							ok: false,
+							error: err?.message || String(err)
+						});
+					}
+				} else if (msg.type === 'fetch_wa_profiles_batch') {
+					const sock = global.conn;
+					const currentPhone = (sock?.user?.id || sock?.user?.jid || '').split(':')[0].split('@')[0].replace(/[^0-9]/g, '');
+					try {
+						if (!sock || !(sock.user?.id || sock.user?.jid)) {
+							throw new Error('WhatsApp socket not connected');
+						}
+						const rawInputs = Array.isArray(msg.targets) ? msg.targets.slice(0, 60) : [];
+						const jids = rawInputs.map(t => {
+							const s = String(t || '').trim();
+							if (!s) return '';
+							if (s.includes('@')) return s;
+							const clean = s.replace(/[^0-9]/g, '');
+							return clean ? `${clean}@s.whatsapp.net` : '';
+						}).filter(Boolean);
+						const profiles = [];
+						for (let i = 0; i < jids.length; i += 8) {
+							const batch = await Promise.all(jids.slice(i, i + 8).map(j => resolveWaProfile(sock, j, 2200)));
+							profiles.push(...batch);
+						}
+						parentPort?.postMessage({
+							type: 'wa_profiles_batch_result',
+							requestId: msg.requestId,
+							phone: currentPhone,
+							ok: true,
+							profiles
+						});
+					} catch (err) {
+						parentPort?.postMessage({
+							type: 'wa_profiles_batch_result',
 							requestId: msg.requestId,
 							phone: currentPhone,
 							ok: false,
